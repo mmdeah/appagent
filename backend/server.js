@@ -141,6 +141,104 @@ server.use(cors());
 server.use(middlewares);
 server.use(jsonServer.bodyParser);
 
+// ───────── Bitácora de auditoría (órdenes y cotizaciones) ─────────
+// Ver backend/audit.js. Solo registra; nunca modifica la base de datos.
+const audit = require('./audit');
+audit.init(dataDir);
+const auditOrigen = (req) => ({
+  ip: String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim(),
+  navegador: String(req.headers['user-agent'] || '').slice(0, 90),
+  desde: String(req.headers.origin || req.headers.referer || '').slice(0, 90),
+});
+const auditOrden = (o) => o && ({ id: o.id, placa: o.placa, cliente: o.cliente, marca: o.marca, modelo: o.modelo, anio: o.anio, estado: o.estado, fecha: o.fecha, fechaEntrega: o.fechaEntrega, metodoPago: o.metodoPago, citaId: o.citaId, km: o.kilometraje });
+const auditItems = (items) => (items || []).map(i => ({ d: i.descripcion, c: i.cantidad, p: i.precio, iva: i.aplicaIva ? 1 : undefined }));
+const auditTotal = (items) => (items || []).reduce((t, i) => t + (Number(i.precio) || 0) * (Number(i.cantidad) || 1), 0);
+// Copia completa de una orden + cotizaciones + reportes (sin fotos) para poder reconstruirla.
+const auditSnapshotOrden = (orderId) => {
+  try {
+    const db = router.db;
+    const orden = db.get('orders').find(o => String(o.id) === String(orderId)).value();
+    return {
+      orden,
+      cotizaciones: db.get('quotes').filter(q => String(q.orderId) === String(orderId)).value(),
+      reportes: db.get('reports').filter(r => String(r.orderId) === String(orderId)).value(),
+    };
+  } catch { return null; }
+};
+server.use((req, res, next) => {
+  try {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+    const seg = req.path.split('/').filter(Boolean);
+    const col = seg[0];
+    if (col !== 'orders' && col !== 'quotes') return next();
+    const id = seg[1];
+    const db = router.db;
+    const metodo = req.method;
+    const origen = auditOrigen(req);
+    let antes = null, snap = null;
+    if (id) {
+      antes = db.get(col).find(x => String(x.id) === String(id)).value();
+      antes = antes ? JSON.parse(JSON.stringify(antes)) : null;
+      if (metodo === 'DELETE' && antes) snap = col === 'orders' ? auditSnapshotOrden(id) : { cotizacion: antes };
+    }
+    res.on('finish', () => {
+      try {
+        if (res.statusCode >= 400) return;
+        if (col === 'orders') {
+          const ahora = id ? db.get('orders').find(x => String(x.id) === String(id)).value() : res.locals?.data;
+          if (metodo === 'POST') {
+            audit.registrar('ORDEN_CREADA', { origen: 'api', ...origen, orden: auditOrden(ahora) });
+          } else if (metodo === 'DELETE') {
+            audit.registrar('ORDEN_ELIMINADA', { origen: 'api', ...origen, orden: auditOrden(antes), copia: snap });
+          } else if (ahora) {
+            const cambios = Object.keys(req.body || {}).filter(k => k !== 'fotos' && JSON.stringify(antes?.[k]) !== JSON.stringify(ahora[k]));
+            if (antes && antes.estado !== ahora.estado) {
+              audit.registrar('ORDEN_ESTADO', { ...origen, orden: auditOrden(ahora), de: antes.estado, a: ahora.estado });
+              if (ahora.estado === 'Entregado') {
+                const q = (typeof cotizacionReal === 'function') ? cotizacionReal(ahora.id) : null;
+                audit.registrar('ORDEN_ENTREGADA', { ...origen, orden: auditOrden(ahora), total: auditTotal(q?.items), items: auditItems(q?.items) });
+              }
+            } else if (cambios.length) {
+              audit.registrar('ORDEN_EDITADA', { ...origen, orden: auditOrden(ahora), cambios: Object.fromEntries(cambios.map(k => [k, { antes: antes?.[k], despues: ahora[k] }])) });
+            }
+          }
+        } else {
+          const ahora = id ? db.get('quotes').find(x => String(x.id) === String(id)).value() : res.locals?.data;
+          if (metodo === 'DELETE') {
+            audit.registrar('COTIZACION_ELIMINADA', { ...origen, ordenId: antes?.orderId, slot: antes?.slot, copia: snap });
+          } else if (ahora) {
+            const antesItems = antes?.items || [];
+            const huboCambio = metodo === 'POST' || JSON.stringify(auditItems(antesItems)) !== JSON.stringify(auditItems(ahora.items));
+            if (huboCambio) {
+              audit.registrar(metodo === 'POST' ? 'COTIZACION_CREADA' : 'COTIZACION_EDITADA', {
+                ...origen, ordenId: ahora.orderId, cotizacionId: ahora.id,
+                tipo: String(ahora.slot) === '2' ? 'borrador' : 'real', slot: ahora.slot,
+                nItems: (ahora.items || []).length, total: auditTotal(ahora.items), items: auditItems(ahora.items),
+                ...(metodo !== 'POST' ? { totalAntes: auditTotal(antesItems), nItemsAntes: antesItems.length } : {}),
+              });
+            }
+          }
+        }
+      } catch (e) { console.error('Auditoría falló:', e.message); }
+    });
+  } catch (e) { console.error('Auditoría (previo) falló:', e.message); }
+  next();
+});
+
+// Descarga de la bitácora (mes en curso por defecto) y vista en texto plano.
+server.get('/api/audit-log', (req, res) => {
+  const mes = String(req.query.mes || '');
+  if (req.query.lista) return res.json({ meses: audit.meses() });
+  const f = audit.rutaMes(mes);
+  if (!f) return res.status(404).json({ error: 'No hay bitácora para ese mes', meses: audit.meses() });
+  res.download(f);
+});
+server.get('/api/audit-log/texto', (req, res) => {
+  try {
+    res.type('text/plain; charset=utf-8').send(audit.leerTexto(String(req.query.mes || ''), req.query.ultimas));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // Upload PDF for an order
 server.post('/api/orders/:orderId/pdfs', upload.single('pdf'), (req, res) => {
   try {
@@ -781,9 +879,11 @@ async function syncCitas() {
         citaOrigen: c.origen || '', vehiculoTexto: c.vehiculo || '',
       }).write();
       creadas++;
+      try { audit.registrar('ORDEN_CREADA', { origen: 'sync-citas', orden: auditOrden(db.get('orders').last().value()) }); } catch {}
     } else if (existente.estado === 'Con Cita') {
       // Aún sin ingresar al taller: se mantiene al día con la cita.
       if (!activa) {
+        try { audit.registrar('ORDEN_ELIMINADA', { origen: 'sync-citas (cita ya no activa)', orden: auditOrden(existente), copia: auditSnapshotOrden(existente.id) }); } catch {}
         db.get('orders').remove(o => o.id === existente.id).write();
         eliminadas++;
       } else {
@@ -812,7 +912,10 @@ async function syncCitas() {
   ).value();
   for (const o of huerfanas) {
     const tieneReporte = db.get('reports').some(r => String(r.orderId) === String(o.id)).value();
-    if (!tieneReporte) { db.get('orders').remove(x => x.id === o.id).write(); eliminadas++; }
+    if (!tieneReporte) {
+      try { audit.registrar('ORDEN_ELIMINADA', { origen: 'sync-citas (cita ya no existe en la app de citas)', orden: auditOrden(o), copia: auditSnapshotOrden(o.id) }); } catch {}
+      db.get('orders').remove(x => x.id === o.id).write(); eliminadas++;
+    }
   }
 
   // Citas de días anteriores que nunca se atendieron (y sin revisión
@@ -820,7 +923,10 @@ async function syncCitas() {
   const viejas = db.get('orders').filter(o => o.estado === 'Con Cita' && o.citaFecha && o.citaFecha < hoy).value();
   for (const o of viejas) {
     const tieneReporte = db.get('reports').some(r => String(r.orderId) === String(o.id)).value();
-    if (!tieneReporte) { db.get('orders').remove(x => x.id === o.id).write(); eliminadas++; }
+    if (!tieneReporte) {
+      try { audit.registrar('ORDEN_ELIMINADA', { origen: 'sync-citas (cita de un día anterior sin atender)', orden: auditOrden(o), copia: auditSnapshotOrden(o.id) }); } catch {}
+      db.get('orders').remove(x => x.id === o.id).write(); eliminadas++;
+    }
   }
   return { fecha: hoy, hasta: hastaStr, total: citas.length, creadas, actualizadas, eliminadas };
 }
@@ -1122,6 +1228,7 @@ server.post('/api/asesor/solicitudes/:id/aprobar', (req, res) => {
       estado: 'aprobada', resuelta: new Date().toISOString(),
       snapshot: { items: itemsAprobados, total: itemsAprobados.reduce((s, it) => s + valorLinea(it), 0) },
     }).write();
+    try { audit.registrar('COTIZACION_EDITADA', { origen: 'aprobacion-asesor', solicitudId: sol.id, ordenId: orden.id, tipo: 'real', nItems: itemsAprobados.length, total: auditTotal(itemsAprobados), items: auditItems(itemsAprobados), totalAntes: auditTotal(quote?.items) }); } catch {}
     res.json(resumenSolicitud(solLeer().find(s => s.id === sol.id)));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
