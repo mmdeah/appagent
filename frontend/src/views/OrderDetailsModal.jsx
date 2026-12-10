@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { API_URL, BACKEND_URL, fetchOrdersResumen } from '../api';
 import { Printer, CheckCircle, X, Plus, Trash2, Camera, Edit2, Save, FileText, Upload, Download, Search, MoveRight } from 'lucide-react';
 import { getQuoteSlot } from '../quoteUtils';
+import { DESGASTE_OPCIONES, esFrenoDesgastable, desgasteLista, desgasteTxt, desgasteTxtCap, faltaCausaDesgaste } from '../desgaste';
 
 const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
 
@@ -308,7 +309,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
   };
   const [editedOrder, setEditedOrder] = useState({ ...order });
   const [showAddItem, setShowAddItem] = useState(false);
-  const [newItem, setNewItem] = useState({ category: '', item: '', state: 'Malo', manoObra: '', requiereRepuesto: false, cantidadRepuesto: 1, valorRepuesto: '', recibeReparacion: false, valorReparacion: '' });
+  const [newItem, setNewItem] = useState({ category: '', item: '', state: 'Malo', manoObra: '', requiereRepuesto: false, cantidadRepuesto: 1, valorRepuesto: '', recibeReparacion: false, valorReparacion: '', desgaste: [] });
   const [savingApprovals, setSavingApprovals] = useState(false);
   const [showPriceLookup, setShowPriceLookup] = useState(false);
   const [priceLookupForm, setPriceLookupForm] = useState({ marca: order.marca || '', modelo: order.modelo || '', anio: order.anio || '', repuesto: '' });
@@ -364,6 +365,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
       valorRepuesto: newItem.requiereRepuesto ? newItem.valorRepuesto : '',
       recibeReparacion: newItem.state !== 'Bueno' ? newItem.recibeReparacion : false,
       valorReparacion: newItem.recibeReparacion ? newItem.valorReparacion : '',
+      ...(newItem.state === 'Malo' && esFrenoDesgastable(newItem.item, newItem.category) ? { desgaste: desgasteLista(newItem) } : {}),
     };
     let updatedReport;
     if (!reportData || !reportData.items) {
@@ -376,7 +378,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
       await fetch(`${API_URL}/reports/${reportData.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updatedReport) });
     }
     setReportData(updatedReport);
-    setNewItem({ category: '', item: '', state: 'Malo', manoObra: '', requiereRepuesto: false, cantidadRepuesto: 1, valorRepuesto: '', recibeReparacion: false, valorReparacion: '' });
+    setNewItem({ category: '', item: '', state: 'Malo', manoObra: '', requiereRepuesto: false, cantidadRepuesto: 1, valorRepuesto: '', recibeReparacion: false, valorReparacion: '', desgaste: [] });
     setShowAddItem(false);
     showStatus('Ítem agregado al reporte');
   };
@@ -506,7 +508,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
       .map((it, i) => `
       <tr>
         <td class="col-num">${i + 1}</td>
-        <td class="col-desc"><strong>${it.item}</strong><br><small style="color: #64748b">${it.category}</small></td>
+        <td class="col-desc"><strong>${it.item}</strong>${desgasteTxt(it) ? `<br><span style="display:inline-block;margin-top:2px;padding:1px 6px;border-radius:4px;background:#fef3c7;color:#92400e;font-weight:700;font-size:9px">DESGASTE: ${desgasteTxt(it).toUpperCase()}</span>` : (faltaCausaDesgaste(it) ? `<br><span style="color:#b91c1c;font-size:9px;font-weight:700">Causa del desgaste sin especificar</span>` : '')}<br><small style="color: #64748b">${it.category}</small></td>
         <td style="text-align: center"><span class="badge ${stateBadge[it.state] || ''}">${it.state}</span></td>
         <td style="text-align: center">${(it.state === 'Necesario' || it.state === 'Realizar') ? '' : (it.requiereRepuesto ? 'SI' : 'NO')}</td>
         <td style="text-align: center">${(it.state === 'Necesario' || it.state === 'Realizar') ? '' : (it.recibeReparacion ? 'SI' : 'NO')}</td>
@@ -794,6 +796,15 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
     `);
   };
 
+  // Marca/desmarca la causa del desgaste (bajo nivel / rayado / cristalizado) de un ítem del reporte.
+  const toggleDesgasteReporte = (idx, causa) => {
+    const nr = { ...reportData, items: [...reportData.items] };
+    const actual = desgasteLista(nr.items[idx]);
+    const nueva = actual.includes(causa) ? actual.filter(c => c !== causa) : [...actual, causa];
+    nr.items[idx] = { ...nr.items[idx], desgaste: DESGASTE_OPCIONES.map(o => o.key).filter(k => nueva.includes(k)) };
+    setReportData(nr);
+  };
+
   const handleReportPrice = (idx, field, val) => {
     if (field === 'valorRepuesto' && estimadoAplicado[idx]) setEstimadoAplicado(prev => { const n = { ...prev }; delete n[idx]; return n; });
     const nr = { ...reportData, items: [...reportData.items] };
@@ -1002,6 +1013,8 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
 
       const prio = it.prioridad || 'urgente';
       const cat = it.category || 'Otros';
+      // Pastillas/discos: la causa del desgaste viaja a la cotización para que el cliente la vea.
+      const causa = desgasteTxt(it) ? ` (${desgasteTxt(it)})` : '';
       if (it.category === 'Insumos' && (it.state === 'Necesario' || !it.state)) {
         newItems.push({ descripcion: `Insumo: ${it.item}`, cantidad: parseInt(it.cantidad) || 1, precio: 0, aplicaIva: false, prioridad: prio, categoria: cat });
       } else if (it.category === 'Servicios Especializados' && (it.state === 'Realizar' || !it.state)) {
@@ -1011,9 +1024,9 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
         // Se transfiere la línea aunque el técnico no le haya puesto precio
         // todavía (queda en $0 en la cotización) — así ningún ítem marcado
         // como necesario desaparece silenciosamente solo por no tener valor.
-        if (it.state && it.state !== 'Bueno') newItems.push({ descripcion: `Mano de obra: ${it.item}`, cantidad: 1, precio: mO, aplicaIva: false, prioridad: prio, categoria: cat });
-        if (it.recibeReparacion) newItems.push({ descripcion: `Reparación: ${it.item}`, cantidad: 1, precio: vRep, aplicaIva: false, prioridad: prio, categoria: cat });
-        if (it.requiereRepuesto) newItems.push({ descripcion: `Repuesto: ${it.item}`, cantidad: cRepuesto, precio: vRepuesto, aplicaIva: false, prioridad: prio, categoria: cat });
+        if (it.state && it.state !== 'Bueno') newItems.push({ descripcion: `Mano de obra: ${it.item}${causa}`, cantidad: 1, precio: mO, aplicaIva: false, prioridad: prio, categoria: cat });
+        if (it.recibeReparacion) newItems.push({ descripcion: `Reparación: ${it.item}${causa}`, cantidad: 1, precio: vRep, aplicaIva: false, prioridad: prio, categoria: cat });
+        if (it.requiereRepuesto) newItems.push({ descripcion: `Repuesto: ${it.item}${causa}`, cantidad: cRepuesto, precio: vRepuesto, aplicaIva: false, prioridad: prio, categoria: cat });
       }
     });
 
@@ -1393,6 +1406,25 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                     )}
                   </div>
 
+                  {newItem.state === 'Malo' && esFrenoDesgastable(newItem.item, newItem.category) && (
+                    <div style={{ marginBottom: '0.75rem' }}>
+                      <label style={{ fontSize: '0.78rem', fontWeight: 700, color: desgasteLista(newItem).length ? 'var(--text-muted)' : '#ef4444', display: 'block', marginBottom: '0.3rem' }}>¿POR QUÉ ESTÁ EN MAL ESTADO? *</label>
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        {DESGASTE_OPCIONES.map(op => {
+                          const on = desgasteLista(newItem).includes(op.key);
+                          return (
+                            <button key={op.key} type="button" title={op.ayuda}
+                              onClick={() => setNewItem({ ...newItem, desgaste: on ? desgasteLista(newItem).filter(k => k !== op.key) : [...desgasteLista(newItem), op.key] })}
+                              style={{ padding: '0.35rem 0.8rem', borderRadius: 999, fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer',
+                                border: on ? '1.5px solid var(--primary)' : '1px solid var(--border)', background: on ? 'rgba(99,102,241,0.18)' : 'transparent', color: on ? 'var(--primary)' : 'var(--text-muted)' }}>
+                              {on ? '✓ ' : ''}{op.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {newItem.state !== 'Bueno' && (
                     <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, fontSize: '0.9rem', cursor: 'pointer' }}>
@@ -1434,7 +1466,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
 
                   <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
                     <button className="btn-secondary" onClick={() => setShowAddItem(false)}>Cancelar</button>
-                    <button className="btn-primary" onClick={handleAddReportItem} disabled={!newItem.category || !newItem.item}>
+                    <button className="btn-primary" onClick={handleAddReportItem} disabled={!newItem.category || !newItem.item || (newItem.state === 'Malo' && esFrenoDesgastable(newItem.item, newItem.category) && desgasteLista(newItem).length === 0)}>
                       <Plus size={14} /> Agregar al reporte
                     </button>
                   </div>
@@ -1491,6 +1523,22 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                           <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{it.category}</td>
                           <td style={{ fontWeight: 500 }}>
                             {it.item}
+                            {desgasteTxt(it) && <span style={{ marginLeft: '0.5rem', fontSize: '0.72rem', fontWeight: 800, padding: '0.1rem 0.45rem', borderRadius: 6, background: 'rgba(245,158,11,0.18)', color: '#b45309', border: '1px solid rgba(245,158,11,0.45)' }}>{desgasteTxtCap(it)}</span>}
+                            {it.state === 'Malo' && esFrenoDesgastable(it.item, it.category) && (!fleetMode ? (
+                              <div className="hide-on-print" style={{ marginTop: '0.35rem', display: 'flex', gap: '0.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                                {DESGASTE_OPCIONES.map(op => {
+                                  const on = desgasteLista(it).includes(op.key);
+                                  return (
+                                    <button key={op.key} type="button" onClick={() => toggleDesgasteReporte(idx, op.key)} title={op.ayuda}
+                                      style={{ padding: '0.15rem 0.5rem', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer',
+                                        border: on ? '1.5px solid var(--primary)' : '1px solid var(--border)', background: on ? 'rgba(99,102,241,0.18)' : 'transparent', color: on ? 'var(--primary)' : 'var(--text-muted)' }}>
+                                      {on ? '✓ ' : ''}{op.label}
+                                    </button>
+                                  );
+                                })}
+                                {faltaCausaDesgaste(it) && <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#ef4444' }}>⚠ Causa sin especificar</span>}
+                              </div>
+                            ) : faltaCausaDesgaste(it) && <div style={{ fontSize: '0.72rem', color: '#ef4444' }}>Causa del desgaste sin especificar</div>)}
                             {it.area && <span style={{ color: 'var(--primary)', fontWeight: 700, marginLeft: '0.4rem' }}>({it.area})</span>}
                             {it.cantidad && <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '0.4rem' }}>x{it.cantidad}</span>}
                           </td>

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext, useRef } from 'react';
 import { API_URL, getPicoYPlaca, fetchOrdersResumen, citaDiaTxt } from '../api';
 import { ThemeContext } from '../App';
 import PhotoUploadModal from './PhotoUploadModal';
+import { DESGASTE_OPCIONES, esFrenoDesgastable, desgasteLista, desgasteTxt, faltaCausaDesgaste } from '../desgaste';
 import {
   Wrench,
   Car,
@@ -207,10 +208,22 @@ export default function TechnicianView() {
         delete next[key];
         return next;
       }
+      const { desgaste, ...sinDesgaste } = current;
       return {
         ...prev,
-        [key]: { ...current, state, category, item, prioridad: prioridad || current.prioridad, requiereRepuesto: state === 'Malo' ? true : current.requiereRepuesto }
+        // La causa del desgaste solo aplica mientras el ítem esté en "Malo".
+        [key]: { ...(state === 'Malo' ? current : sinDesgaste), state, category, item, prioridad: prioridad || current.prioridad, requiereRepuesto: state === 'Malo' ? true : current.requiereRepuesto }
       };
+    });
+  };
+
+  // Marca/desmarca una causa de desgaste (bajo nivel / rayado / cristalizado) de pastillas o discos.
+  const toggleDesgaste = (category, item, causa) => {
+    setReportData(prev => {
+      const key = `${category}-${item}`;
+      const actual = desgasteLista(prev[key]);
+      const nueva = actual.includes(causa) ? actual.filter(c => c !== causa) : [...actual, causa];
+      return { ...prev, [key]: { ...prev[key], desgaste: DESGASTE_OPCIONES.map(o => o.key).filter(k => nueva.includes(k)) } };
     });
   };
 
@@ -317,7 +330,7 @@ export default function TechnicianView() {
     if (conAtencion.length > 0) {
       msg += `*REQUIERE ATENCION:*\n`;
       conAtencion.forEach(i => {
-        msg += `- ${i.item} (${i.category}) - ${i.state.toUpperCase()}\n`;
+        msg += `- ${i.item} (${i.category}) - ${i.state.toUpperCase()}${desgasteTxt(i) ? ` - ${desgasteTxt(i).toUpperCase()}` : ''}\n`;
         if (i.manoObra) {
           totalMO += Number(i.manoObra);
           msg += `  M.O: $${fmtNum(i.manoObra)}`;
@@ -415,6 +428,16 @@ export default function TechnicianView() {
     }
     if (!bornes) {
       setAlerta({ titulo: 'Faltan los bornes de la batería', texto: 'Revisa los bornes de la batería y marca si están Bien o Mal antes de subir la revisión.' });
+      return;
+    }
+    // Pastillas/discos en "Malo" deben decir por qué (bajo nivel, rayado, cristalizado):
+    // evita discusiones con el cliente cuando el grosor está bien pero están cristalizados.
+    const sinCausa = Object.values(reportData).filter(faltaCausaDesgaste);
+    if (sinCausa.length > 0) {
+      setAlerta({
+        titulo: 'Falta la causa del desgaste',
+        texto: `Indica por qué están en mal estado (bajo nivel, rayado o cristalizado): ${sinCausa.map(i => i.item).join(' | ')}`
+      });
       return;
     }
     const yaTieneEscaner = tieneFotoTipo(selectedOrder, 'escaner');
@@ -697,6 +720,29 @@ export default function TechnicianView() {
                           </div>
                         )}
                       </div>
+                      {isBad && esFrenoDesgastable(item, category) && (
+                        <div style={{ marginTop: '0.75rem', padding: '0.75rem', borderRadius: 10, background: 'var(--bg)', border: `1.5px solid ${desgasteLista(data).length ? 'rgba(16,185,129,0.5)' : 'rgba(239,68,68,0.6)'}` }}>
+                          <div style={{ fontSize: '0.88rem', fontWeight: 800, marginBottom: '0.5rem', color: desgasteLista(data).length ? 'var(--text)' : '#ef4444' }}>
+                            ¿Por qué están en mal estado? * <span style={{ fontWeight: 600, color: 'var(--text-muted)' }}>(marca una o varias)</span>
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            {DESGASTE_OPCIONES.map(op => {
+                              const on = desgasteLista(data).includes(op.key);
+                              return (
+                                <button key={op.key} type="button" onClick={() => toggleDesgaste(category, item, op.key)}
+                                  style={{ flex: '1 1 30%', minWidth: 96, padding: '0.55rem 0.5rem', borderRadius: 10, cursor: 'pointer', fontWeight: 800, fontSize: '0.95rem',
+                                    border: on ? '2px solid var(--primary)' : '1.5px solid var(--border)',
+                                    background: on ? 'rgba(99,102,241,0.18)' : 'transparent', color: on ? 'var(--primary)' : 'var(--text)' }}>
+                                  {on ? '✓ ' : ''}{op.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.5rem', lineHeight: 1.45 }}>
+                            {DESGASTE_OPCIONES.map(op => <div key={op.key}><strong>{op.label}:</strong> {op.ayuda}</div>)}
+                          </div>
+                        </div>
+                      )}
                       {isBad && (
                         <div className="form-grid-2" style={{ marginTop: '0.75rem', padding: '0.75rem', background: 'var(--bg)', borderRadius: 10, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                           <label style={{ fontSize: '0.85rem', fontWeight: 700 }}>Mano de Obra ($):<input type="text" className="price-input" value={data?.manoObra ? fmt(data.manoObra) : ''} onChange={e => handleDetail(category, item, 'manoObra', e.target.value.replace(/\D/g, ''))} /></label>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Search, ChevronLeft, ChevronRight, ArrowRight, Calendar, Gauge, Car, Camera, ShieldCheck, CheckCircle2, Users } from 'lucide-react';
 import { API_URL, getPicoYPlaca } from '../api';
 import { getQuoteSlot, calcQuoteTotals } from '../quoteUtils';
+import { desgasteTxtCap } from '../desgaste';
 
 const fmt = (n) => '$' + (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
 
@@ -359,6 +360,7 @@ export default function ClientView() {
                       <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'rgba(255,255,255,.04)', borderRadius: 10 }}>
                         <div style={{ minWidth: 0 }}>
                           <span style={{ fontWeight: 600, fontSize: 14 }}>{it.item}</span>
+                          {desgasteTxtCap(it) && <span style={{ marginLeft: 8, fontSize: 11.5, fontWeight: 700, color: '#fbbf24', background: 'rgba(245,158,11,.14)', border: '1px solid rgba(245,158,11,.35)', borderRadius: 6, padding: '1px 7px' }}>{desgasteTxtCap(it)}</span>}
                           <span style={{ marginLeft: 8, fontSize: 12, color: '#6b7488' }}>{it.category}</span>
                         </div>
                         <span style={{ flexShrink: 0, color: stateColor[it.state] || '#c7cbdb', fontWeight: 700, fontSize: 12.5 }}>
