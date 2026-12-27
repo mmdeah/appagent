@@ -1,3 +1,6 @@
+> **Guía antigua (mayo 2026), desactualizada.** Para conectar un agente de IA usa API_AGENTE_IA.md (archivo local, fuera del repositorio).
+> Los estados, campos y reglas de abajo ya no coinciden con la app.
+
 # Guía Completa para IA — Automotriz Online SD
 
 > Este documento describe en detalle todas las funciones, flujos y endpoints de la aplicación de taller automotriz. Está diseñado para que una IA externa pueda entender el sistema, consultar datos y ejecutar acciones correctamente.

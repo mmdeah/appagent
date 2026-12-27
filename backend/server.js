@@ -239,7 +239,8 @@ server.use('/orders', (req, res, next) => {
     const id = req.method === 'DELETE' && req.path.split('/').filter(Boolean)[0];
     if (id && router.db.get('orders').find(o => String(o.id) === String(id)).value()) {
       for (const c of ['quotes', 'reports', 'ai_reports']) {
-        if (router.db.has(c).value()) router.db.get(c).remove(x => String(x.orderId) === String(id)).write();
+        // .value(): sin escribir a disco; la escritura la hace json-server al borrar la orden.
+        if (router.db.has(c).value()) router.db.get(c).remove(x => String(x.orderId) === String(id)).value();
       }
     }
   } catch (e) { console.error('Borrado de dependientes falló:', e.message); }
@@ -1343,6 +1344,14 @@ if (process.env.CITAS_API_TOKEN) {
   console.log(`Sync de citas activo (cada ${CITAS_SYNC_MS / 60000} min, 5:00–21:00 Bogotá) -> ${CITAS_API_URL}`);
 } else {
   console.warn('CITAS_API_TOKEN no configurado: la sincronización de citas está desactivada.');
+}
+
+// API con llave para un agente de IA (ver agent.js y ../API_AGENTE_IA.md).
+// Si algo falla al activarla, el resto del servidor sigue funcionando.
+try {
+  require('./agent')(server, { router, audit, cotizacionReal, podarSolicitudes });
+} catch (e) {
+  console.error('No se pudo activar la API del agente:', e.message);
 }
 
 server.use(router);
