@@ -164,8 +164,6 @@ def main():
                             ("SERVICIOS SOLICITADOS", o.get("servicios")), ("NOTAS DE RECEPCIÓN", o.get("notas"))):
         if valor:
             historia += [Paragraph(etiqueta, SECCION), p(valor)]
-    if d.get("checklist"):
-        historia += [Paragraph("CONTROL DE CALIDAD", SECCION), p("Prueba de ruta realizada · Vehículo limpio verificado · Herramientas completo")]
     historia += [Spacer(1, 12), caja(Paragraph(AVISO, CHICO))]
 
     salida = io.BytesIO()

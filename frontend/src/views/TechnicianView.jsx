@@ -65,8 +65,6 @@ export default function TechnicianView() {
   const [loadError, setLoadError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [showPhotoUpload, setShowPhotoUpload] = useState(false);
-  const [showChecklist, setShowChecklist] = useState(null);
-  const [checklist, setChecklist] = useState({ pruebaRuta: false, limpio: false, herramientas: false });
   
   const [revisionCategories, setRevisionCategories] = useState(REVISION_CATEGORIES_DEFAULT);
   const [pendingPriority, setPendingPriority] = useState(null); // { category, item }
@@ -552,25 +550,6 @@ export default function TechnicianView() {
     } catch (e) { setStatusMsg({ text: '✗ Error al subir el reporte', type: 'error' }); }
   };
 
-  const confirmFinishWork = async () => {
-    const orderId = showChecklist;
-    try {
-      await fetch(`${API_URL}/orders/${orderId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          estado: 'Calidad',
-          checklistFinal: { ...checklist, fecha: new Date().toISOString() }
-        })
-      });
-      setShowChecklist(null);
-      setChecklist({ pruebaRuta: false, limpio: false, herramientas: false });
-      fetchOrders();
-      setStatusMsg({ text: '✓ Trabajo terminado y verificado. Pasado a Calidad.', type: 'success' });
-      setTimeout(() => setStatusMsg({ text: '', type: '' }), 3000);
-    } catch (e) { console.error(e); }
-  };
-
   // Los técnicos deben ver TODOS los vehículos activos (Recepción, Ingresos
   // Rápidos, Proceso, Calidad, etc.) en una sola lista — solo los ya
   // Entregados quedan afuera (eso ya se filtra en fetchOrders). Ya no se
@@ -912,7 +891,6 @@ export default function TechnicianView() {
                           <div style={{ background: 'var(--primary)', color: 'white', padding: '0.3rem 0.6rem', borderRadius: 6, fontWeight: 900, fontSize: '0.85rem' }}>{o.kilometraje ? `${fmt(o.kilometraje)} KM` : 'S/K'}</div>
                           <div style={{ display: 'flex', gap: '0.4rem' }}>
                             <button className="btn-secondary" onClick={() => openOrder(o)} style={{ padding: '0.3rem 0.6rem', fontSize: '0.85rem', fontWeight: 800 }}>Reportar</button>
-                            <button className="btn-success" onClick={() => setShowChecklist(o.id)} style={{ padding: '0.3rem 0.6rem', fontSize: '0.85rem', fontWeight: 800 }}>Terminar</button>
                           </div>
                         </div>
                       </div>
@@ -960,21 +938,6 @@ export default function TechnicianView() {
             <h2 style={{ fontSize: '1.4rem', fontWeight: 900, marginBottom: '0.6rem' }}>{alerta.titulo}</h2>
             <p style={{ color: 'var(--text-muted)', fontSize: '1rem', lineHeight: 1.5, marginBottom: '1.5rem' }}>{alerta.texto}</p>
             <button className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: '0.9rem', fontWeight: 800 }} onClick={() => setAlerta(null)}>Entendido</button>
-          </div>
-        </div>
-      )}
-      {showChecklist && (
-        <div className="modal-overlay">
-          <div className="modal-box" style={{ maxWidth: 450, textAlign: 'center' }}>
-            <h2 style={{ fontSize: '1.5rem', fontWeight: 900, marginBottom: '1rem' }}>Control de Salida</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', textAlign: 'left', marginBottom: '1.5rem' }}>
-              {[['pruebaRuta', '¿Prueba de ruta?'], ['limpio', '¿Vehículo limpio?'], ['herramientas', '¿Herramientas fuera?']].map(([k, l]) => (
-                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem', background: 'var(--surface2)', borderRadius: 10, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={checklist[k]} onChange={e => setChecklist({ ...checklist, [k]: e.target.checked })} /><span style={{ fontWeight: 700 }}>{l}</span>
-                </label>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: '1rem' }}><button className="btn-secondary" style={{ flex: 1 }} onClick={() => setShowChecklist(null)}>Cancelar</button><button className="btn-success" style={{ flex: 1 }} disabled={!checklist.pruebaRuta || !checklist.limpio || !checklist.herramientas} onClick={confirmFinishWork}>Confirmar</button></div>
           </div>
         </div>
       )}

@@ -463,17 +463,15 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
   ruta('cambiar_estado', 'POST', '/ordenes/:id/estado', 'Mover la orden de columna (para entregar usa entregar_orden)', {
     body: {
       estado: R(S('Nuevo estado', { enum: ESTADOS.filter(e => e !== 'Entregado') })),
-      checklist: O('Control de calidad al terminar: {pruebaRuta, limpio, herramientas}'),
       forzar: B('Necesario para reabrir una orden ya entregada'),
     },
   }, (req) => {
     const o = buscarOrden(req.params.id);
-    const { estado, checklist } = req.body;
+    const { estado } = req.body;
     if (estado === 'Entregado') fallo(400, 'Para entregar usa POST /api/agent/ordenes/:id/entregar');
     enLista(estado, ESTADOS, 'estado');
     if (o.estado === 'Entregado' && !booleano(req.body.forzar)) fallo(409, 'La orden ya está entregada; reabrirla cambia la facturación. Repite con forzar=true si de verdad quieres.');
     const cambios = { estado };
-    if (checklist) cambios.checklistFinal = { pruebaRuta: booleano(checklist.pruebaRuta), limpio: booleano(checklist.limpio), herramientas: booleano(checklist.herramientas), fecha: new Date().toISOString() };
     const de = o.estado;
     asignarOrden(o, cambios);
     registrar('ORDEN_ESTADO', { orden: ordenCorta(buscarOrden(o.id)), de, a: estado });
@@ -955,7 +953,7 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
     const rep = reporteDe(o.id);
     const observacion = rep?.observacionAprobada ? texto(rep.observacionGeneral) : '';
     const { fotos, ...orden } = o;
-    const datos = { tipo, orden, observacion, checklist: !!o.checklistFinal };
+    const datos = { tipo, orden, observacion };
     let mensaje;
 
     if (tipo === 'reporte') {

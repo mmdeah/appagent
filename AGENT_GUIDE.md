@@ -88,13 +88,7 @@ DELETE /{colección}/{id}         → elimina registro
   "fecha": "2026-05-24T15:00:00.000Z",
   "fotos": ["data:image/jpeg;base64,..."],
   "metodoPago": "Efectivo",
-  "notasEntrega": "",
-  "checklistFinal": {
-    "pruebaRuta": true,
-    "limpio": true,
-    "herramientas": true,
-    "fecha": "2026-05-24T18:00:00.000Z"
-  }
+  "notasEntrega": ""
 }
 ```
 
@@ -107,7 +101,7 @@ Recepción → Proceso → Calidad → Docs Rápidos → Entregado
 |---|---|
 | `Recepción` | Vehículo recién ingresado, pendiente de revisión |
 | `Proceso` | Cotización autorizada, técnico trabajando |
-| `Calidad` | Técnico terminó, pendiente de revisión de calidad |
+| `Calidad` | Trabajo terminado, pendiente de entrega (la mueve el admin) |
 | `Docs Rápidos` | Orden rápida lista para facturar |
 | `Entregado` | Vehículo entregado al cliente |
 
@@ -383,8 +377,8 @@ Mueve reportes sin campo `items` de la colección `reports` a `ai_reports`. Solo
    PATCH /quotes/{id}  { autorizada: true }
    PATCH /orders/{id}  { estado: "Proceso" }
 
-5. Técnico termina el trabajo (checklist de salida)
-   PATCH /orders/{id}  { estado: "Calidad", checklistFinal: { pruebaRuta, limpio, herramientas, fecha } }
+5. Al terminar el trabajo, el admin mueve la orden a Calidad
+   PATCH /orders/{id}  { estado: "Calidad" }
 
 6. Admin mueve la orden a Docs Rápidos o directamente a Entregado
    PATCH /orders/{id}  { estado: "Entregado", metodoPago: "Efectivo" }
@@ -432,15 +426,6 @@ Mueve reportes sin campo `items` de la colección `reports` a `ai_reports`. Solo
    c. Agrega códigos DTC del escáner (formato: prefijo + 4 dígitos + descripción)
    d. Presiona "Subir Revisión"
       POST /reports  { orderId, items, scannerCodes, precioDiagnostico, fecha }
-
-4. Para terminar trabajo:
-   a. Presiona "Terminar" en una orden "En Trabajo"
-   b. Completa checklist de salida:
-      - ¿Prueba de ruta? ✓
-      - ¿Vehículo limpio? ✓
-      - ¿Herramientas fuera? ✓
-   c. Presiona "Confirmar"
-      PATCH /orders/{id}  { estado: "Calidad", checklistFinal: {...} }
 ```
 
 ---
