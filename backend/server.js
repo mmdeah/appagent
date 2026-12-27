@@ -116,6 +116,13 @@ try {
 
 const router = jsonServer.router(dbFile);
 
+// ⚠ NO QUITAR. json-server borra en cascada todo documento con un campo "algoId" cuyo
+// registro no exista en la colección "algos". Como existe la colección `citas`, al borrar
+// CUALQUIER cosa (un gasto, una tarea, una cotización) se eliminaban todas las órdenes
+// venidas de una cita (campo citaId). Se desactiva; la única cascada válida (orden ->
+// sus cotizaciones y reportes) se hace explícitamente más abajo.
+router.db._.getRemovable = () => [];
+
 // PDF uploads directory (persists via Railway volume)
 const uploadsDir = path.join(dataDir, 'uploads');
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
@@ -222,6 +229,20 @@ server.use((req, res, next) => {
       } catch (e) { console.error('Auditoría falló:', e.message); }
     });
   } catch (e) { console.error('Auditoría (previo) falló:', e.message); }
+  next();
+});
+
+// Al borrar una orden se van sus cotizaciones, reportes e informes IA, y nada más.
+// (Va después de la bitácora, que ya tomó la copia completa.)
+server.use('/orders', (req, res, next) => {
+  try {
+    const id = req.method === 'DELETE' && req.path.split('/').filter(Boolean)[0];
+    if (id && router.db.get('orders').find(o => String(o.id) === String(id)).value()) {
+      for (const c of ['quotes', 'reports', 'ai_reports']) {
+        if (router.db.has(c).value()) router.db.get(c).remove(x => String(x.orderId) === String(id)).write();
+      }
+    }
+  } catch (e) { console.error('Borrado de dependientes falló:', e.message); }
   next();
 });
 
