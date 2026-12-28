@@ -273,6 +273,9 @@ input[type="checkbox"]:checked::after {
 .data-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .data-table tr:last-child td { border-bottom: none; }
 .data-table tr:hover td { background: rgba(255,255,255,0.02); }
+/* Cotización: más columnas, así que menos aire para que la descripción se lea. */
+.quote-table th, .quote-table td { padding-left: 0.4rem; padding-right: 0.4rem; }
+.quote-table input[type="text"]:not(.price-input) { min-width: 220px; }
 
 /* ── Modal ────────────────────────── */
 .modal-overlay {
@@ -519,6 +522,9 @@ body { overflow-x: hidden; }
   }
   .data-table td:nth-child(2)::before { content: 'Cantidad:'; font-size: 0.8rem; color: var(--text-muted); }
   .data-table td:last-child::before { content: 'Total:'; font-size: 0.8rem; color: var(--text-muted); }
+  /* La cotización nombra cada dato por sí misma (no por posición de columna). */
+  .data-table.quote-table td:nth-child(2)::before, .data-table.quote-table td:last-child::before { content: none; }
+  .data-table.quote-table td[data-label]::before { content: attr(data-label); font-size: 0.8rem; color: var(--text-muted); }
 
   .totals-container-mobile {
     width: 100% !important;

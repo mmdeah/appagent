@@ -120,6 +120,23 @@ const lineasDocumento = (orden, items) => {
   });
 };
 
+// Orden de reparación por sistema (igual que frontend/src/ordenSistemas.js).
+const ITEM_DIAGNOSTICO = 'Diagnóstico de falla';
+const SIN_CATEGORIA = 'Adicionales';
+const TEXTO_ORDEN = 'Este es el orden de reparación que recomendamos. Si no puedes hacer todo de una vez, empieza por el número 1.';
+const sistemasConHallazgos = (items) => [...new Set((items || []).filter(i => i.state && i.state !== 'Bueno' && i.category !== 'Insumos').map(i => i.category))];
+const agruparPorSistema = (items, orden = []) => {
+  const grupos = new Map();
+  (items || []).forEach(it => {
+    const c = String(it.categoria || '').trim() || SIN_CATEGORIA;
+    if (!grupos.has(c)) grupos.set(c, []);
+    grupos.get(c).push(it);
+  });
+  const ordenados = (orden || []).filter(c => grupos.has(c));
+  const resto = [...grupos.keys()].filter(c => !ordenados.includes(c));
+  return [...ordenados, ...resto].map((sistema, i) => ({ sistema, posicion: i < ordenados.length ? i + 1 : null, items: grupos.get(sistema) }));
+};
+
 // Pastillas / discos (igual que desgaste.js).
 const esFrenoDesgastable = (item, category) => (!category || norm(category) === 'frenos') && /^(pastillas|discos)\b/.test(norm(item));
 const faltaCausa = (it) => it?.state === 'Malo' && esFrenoDesgastable(it.item, it.category) && !(it.desgaste || []).length;
@@ -597,12 +614,15 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
   // Revisión completa del técnico: mismas validaciones que el formulario (TechnicianView).
   ruta('enviar_revision', 'POST', '/ordenes/:id/revision', 'Subir la revisión completa del técnico (reemplaza el reporte de la orden)', {
     body: {
-      items: R(A('Ítems revisados: {category, item, state, prioridad, manoObra, requiereRepuesto, cantidadRepuesto, recibeReparacion, desgaste[], area, cantidad, foto}', { items: { type: 'object' } })),
+      items: R(A('Ítems revisados: {category, item, state, manoObra, requiereRepuesto, cantidadRepuesto, recibeReparacion, desgaste[], area, cantidad, foto}', { items: { type: 'object' } })),
       pernos: R(S('¿Tiene pernos de seguridad?', { enum: ['si', 'no'] })), fotoPernos: S('Data URL de la foto del seguro (obligatoria si pernos="si" y la orden no la tiene)'),
       bornes: R(S('Bornes de la batería', { enum: ['bien', 'mal'] })),
       fotosEscaner: A('Data URLs de las fotos del escáner (al menos una si la orden no tiene)', { items: { type: 'string' } }),
       kilometraje: S('Obligatorio si la orden no lo tiene'), observacion: S('Observación general (queda pendiente de aprobación)'),
       reprobarDespues: B('Avisar que esto se corrige primero y se vuelve a verificar'),
+      falloActual: R(S('¿El escáner muestra una falla actual?', { enum: ['si', 'no'] })),
+      valorDiagnostico: N('Valor del diagnóstico de falla (si falloActual="si"; por defecto 0)'),
+      ordenSistemas: A('Obligatorio si hay 2 o más sistemas con hallazgos: sus nombres (category) del más urgente al que puede esperar', { items: { type: 'string' } }),
     },
   }, (req) => {
     const o = buscarOrden(req.params.id);
@@ -623,6 +643,7 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
     if (pernos === 'si' && !b.fotoPernos && !tieneFoto('pernos')) fallo(400, 'Falta "fotoPernos": la foto del seguro de los pernos');
     const escaner = Array.isArray(b.fotosEscaner) ? b.fotosEscaner : [];
     if (!escaner.length && !tieneFoto('escaner')) fallo(400, 'Falta al menos una foto del escáner en "fotosEscaner"');
+    const fallaActual = enLista(b.falloActual, ['si', 'no'], 'falloActual');
     if (!Array.isArray(b.items) || !b.items.length) fallo(400, '"items" debe traer lo revisado');
 
     const fotosHallazgos = [];
@@ -633,7 +654,6 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
       const it = limpiarItemReporte(x);
       if (!it.category || !it.item || !it.state) fallo(400, `El ítem ${i} necesita category, item y state`);
       if (it.state === 'Malo') {
-        if (!it.prioridad) fallo(400, `"${it.item}" está en Malo: indica la prioridad`);
         if (it.requiereRepuesto === undefined) it.requiereRepuesto = true;
         if (faltaCausa(it)) fallo(400, `"${it.item}": ${CAUSA_REQUERIDA}`);
       } else delete it.desgaste;
@@ -643,8 +663,25 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
     if (!items.some(i => i.item === 'Bornes de la batería')) {
       items.push({
         category: 'Batería / Eléctrico', item: 'Bornes de la batería', state: bornes === 'mal' ? 'Malo' : 'Bueno',
-        ...(bornes === 'mal' ? { prioridad: 'urgente', requiereRepuesto: false, recibeReparacion: true } : {}),
+        ...(bornes === 'mal' ? { requiereRepuesto: false, recibeReparacion: true } : {}),
       });
+    }
+    if (fallaActual === 'si') {
+      const valor = b.valorDiagnostico === undefined || b.valorDiagnostico === '' ? 0 : numero(b.valorDiagnostico, 'valorDiagnostico');
+      const yaViene = items.find(i => i.item === ITEM_DIAGNOSTICO);
+      if (!yaViene) items.push({ category: 'Servicios Especializados', item: ITEM_DIAGNOSTICO, state: 'Realizar', manoObra: String(valor) });
+      else if (valor) yaViene.manoObra = String(valor);
+    }
+    // El orden sugerido se pide por sistema, del más urgente al que puede esperar.
+    const sistemas = sistemasConHallazgos(items);
+    let ordenSistemas = sistemas;
+    if (sistemas.length > 1) {
+      const dados = Array.isArray(b.ordenSistemas) ? b.ordenSistemas.map(texto) : [];
+      const elegidos = dados.map(d => sistemas.find(x => norm(x) === norm(d)));
+      if (dados.length !== sistemas.length || new Set(elegidos).size !== sistemas.length || elegidos.includes(undefined)) {
+        fallo(400, 'Envía "ordenSistemas" con todos los sistemas con hallazgos, del más urgente al que puede esperar', { sistemas });
+      }
+      ordenSistemas = elegidos;
     }
 
     const fotosEscaner = escaner.map((src, i) => ({ src: esImagen(src, 'fotosEscaner'), descripcion: `Escáner — códigos de avería${escaner.length > 1 ? ` (${i + 1} de ${escaner.length})` : ''}`, tipo: 'escaner' }));
@@ -654,20 +691,22 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
     const conPrecios = items.map(it => {
       const previo = anterior?.items.find(p => norm(p.item) === norm(it.item) && norm(p.category) === norm(it.category));
       const heredados = previo ? Object.fromEntries(['manoObra', 'valorRepuesto', 'valorReparacion', 'cantidadRepuesto'].filter(k => previo[k] !== undefined && it[k] === undefined).map(k => [k, previo[k]])) : {};
+      // El valor del diagnóstico que ya puso el admin no se pisa con $0.
+      if (it.item === ITEM_DIAGNOSTICO && !Number(it.manoObra) && Number(previo?.manoObra) > 0) return { ...it, ...heredados, manoObra: previo.manoObra };
       return { ...it, ...heredados };
     });
     const obs = texto(b.observacion);
     const conservar = anterior && (!obs || obs === anterior.observacionGeneralOriginal);
     const reporte = {
       orderId: o.id, items: conPrecios, scannerCodes: [], precioDiagnostico: 0,
-      reprobarDespues: booleano(b.reprobarDespues), pernosSeguridad: pernos === 'si', fecha: new Date().toISOString(),
+      reprobarDespues: booleano(b.reprobarDespues), pernosSeguridad: pernos === 'si', falloActual: fallaActual === 'si', fecha: new Date().toISOString(),
       ...(conservar
         ? { observacionGeneral: anterior.observacionGeneral, observacionGeneralOriginal: anterior.observacionGeneralOriginal, observacionAprobada: anterior.observacionAprobada }
         : obs ? { observacionGeneral: obs, observacionGeneralOriginal: obs, observacionAprobada: false } : {}),
     };
 
     const fotos = (o.fotos || []).filter(f => !(fotosEscaner.length && f?.tipo === 'escaner') && !(fotoPernos.length && f?.tipo === 'pernos'));
-    asignarOrden(o, { kilometraje: km, fotos: [...fotos, ...fotosEscaner, ...fotoPernos, ...fotosHallazgos] });
+    asignarOrden(o, { kilometraje: km, ordenSistemas, fotos: [...fotos, ...fotosEscaner, ...fotoPernos, ...fotosHallazgos] });
     if (anterior) db().get('reports').find(r => r.id === anterior.id).assign(reporte).write();
     else col('reports').insert(reporte).write();
     registrar('REVISION_ENVIADA', { orden: ordenCorta(o), nItems: conPrecios.length, malos: conPrecios.filter(i => i.state === 'Malo').map(i => i.item), ...(anterior ? { reporteAnterior: anterior.items } : {}) });
@@ -675,6 +714,8 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
     const malos = conPrecios.filter(i => i.state === 'Malo');
     const resumen = [`*REVISION TECNICA*`, `*${o.placa}* | ${o.marca} ${o.modelo}`, `${Number(km).toLocaleString('es-CO')} km`, '',
       ...(malos.length ? ['*REQUIERE ATENCION:*', ...malos.map(i => `- ${i.item} (${i.category}) - MALO${desgasteTxt(i) ? ` - ${desgasteTxt(i).toUpperCase()}` : ''}`), ''] : []),
+      ...(ordenSistemas.length ? ['*ORDEN SUGERIDO DE REPARACION:*', ...ordenSistemas.map((x, i) => `${i + 1}. ${x}`), ''] : []),
+      `*FALLA ACTUAL (ESCANER):* ${fallaActual.toUpperCase()}`,
       `*PERNOS DE SEGURIDAD:* ${pernos.toUpperCase()}`, `*BORNES DE BATERIA:* ${bornes.toUpperCase()}`].join('\n');
     return { resumenParaElTaller: resumen, orden: detalleOrden(o.id) };
   });
@@ -910,6 +951,39 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
     return { agregadas: agregadas.length, omitidasPorRepetidas: nuevas.length - agregadas.length, orden: detalleOrden(o.id) };
   });
 
+  ruta('orden_reparacion', 'PUT', '/ordenes/:id/orden-reparacion', 'Definir el orden sugerido de reparación por sistema y si el cliente lo ve', {
+    body: {
+      sistemas: A('Categorías del más urgente al que puede esperar (si se omite se conserva)', { items: { type: 'string' } }),
+      mostrar: B('true = el cliente lo ve en su cotización (por defecto)'),
+    },
+  }, (req) => {
+    const o = buscarOrden(req.params.id);
+    const cambios = {};
+    if (req.body.sistemas !== undefined) {
+      if (!Array.isArray(req.body.sistemas)) fallo(400, '"sistemas" debe ser una lista');
+      cambios.ordenSistemas = [...new Set(req.body.sistemas.map(texto).filter(Boolean))];
+    }
+    if (req.body.mostrar !== undefined) cambios.mostrarOrdenSugerido = booleano(req.body.mostrar);
+    if (!Object.keys(cambios).length) fallo(400, 'Envía "sistemas" o "mostrar"');
+    asignarOrden(o, cambios);
+    registrar('ORDEN_REPARACION_EDITADA', { orden: ordenCorta(o), cambios });
+    return detalleOrden(o.id);
+  });
+
+  ruta('posicion_linea', 'POST', '/ordenes/:id/cotizacion/:slot/items/:idx/posicion', 'Cambiar de puesto una línea de la cotización', {
+    body: { posicion: R(N('Puesto nuevo, contando desde 0')), descripcionActual: S('Como verificación') },
+  }, (req) => {
+    const o = buscarOrden(req.params.id);
+    const slot = slotDe(req.params.slot);
+    const items = lineaEn(o, slot, req.params.idx, req.body.descripcionActual);
+    const destino = Math.min(items.length - 1, Math.floor(numero(req.body.posicion, 'posicion')));
+    const nuevos = [...items];
+    const [linea] = nuevos.splice(Number(req.params.idx), 1);
+    nuevos.splice(destino, 0, linea);
+    guardarCotizacion(o, slot, nuevos);
+    return detalleOrden(o.id);
+  });
+
   const ajuste = (id) => todos('settings').find(s => s.id === id);
   ruta('ver_notas_cotizacion', 'GET', '/notas-cotizacion', 'Bloc de notas compartido de la pestaña Cotización', {}, () => ({ texto: ajuste('cotizacion_notas')?.texto || '' }));
   ruta('guardar_notas_cotizacion', 'PUT', '/notas-cotizacion', 'Reemplazar el bloc de notas compartido', { body: { texto: R(S('Texto completo')) } }, (req) => {
@@ -943,7 +1017,7 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
     query: {
       tipo: S('Por defecto: cuenta_cobro si está Entregado o en Ingresos Rápidos, si no cotizacion', { enum: ['cotizacion', 'cuenta_cobro', 'reporte'] }),
       formato: S('pdf (por defecto) o texto (para WhatsApp)', { enum: ['pdf', 'texto'] }),
-      agrupar: S('Solo cotización', { enum: ['prioridad', 'categoria', 'ninguno'] }),
+      agrupar: S('Solo cotización. Por defecto: sistema (orden de reparación) si está definido y visible', { enum: ['sistema', 'prioridad', 'categoria', 'ninguno'] }),
       soloMalos: B('Solo reporte: incluir únicamente lo que está en Malo'), fotos: B('Solo reporte: incluir fotos (por defecto true)'),
     },
   }, async (req, res) => {
@@ -970,17 +1044,24 @@ module.exports = function registrarApiAgente(server, { router, audit, cotizacion
       const cot = cotizacionReal(o.id);
       if (!(cot?.items || []).length) fallo(409, 'La orden no tiene cotización');
       const lineas = lineasDocumento(o, cot.items);
-      const agrupar = tipo === 'cuenta_cobro' ? 'ninguno' : enLista(req.query.agrupar || 'prioridad', ['prioridad', 'categoria', 'ninguno'], 'agrupar');
-      const grupoDe = (it) => agrupar === 'prioridad' ? PRIO_TXT[it.prioridad || 'urgente'] : agrupar === 'categoria' ? (it.categoria || 'Sin categoría') : '';
-      const nombres = agrupar === 'prioridad' ? PRIORIDADES.map(p => PRIO_TXT[p]) : [...new Set(lineas.map(grupoDe))];
-      datos.grupos = nombres.map(nombre => {
-        const suyas = lineas.filter(it => grupoDe(it) === nombre);
-        return { nombre, items: suyas.map(it => ({ descripcion: it.descripcion, cantidad: it.cantidad, precio: it.precio, aplicaIva: !!it.aplicaIva })), total: totales(suyas).total };
-      }).filter(g => g.items.length);
+      const conOrden = o.mostrarOrdenSugerido !== false && lineas.some(l => (o.ordenSistemas || []).includes(String(l.categoria || '').trim()));
+      // Las revisiones antiguas tenían urgencia ítem por ítem.
+      const porDefecto = conOrden ? 'sistema' : (rep?.items || []).some(i => i.prioridad) && !(o.ordenSistemas || []).length ? 'prioridad' : 'ninguno';
+      const agrupar = tipo === 'cuenta_cobro' ? 'ninguno' : enLista(req.query.agrupar || porDefecto, ['sistema', 'prioridad', 'categoria', 'ninguno'], 'agrupar');
+      const armarGrupo = (nombre, suyas) => ({ nombre, items: suyas.map(it => ({ descripcion: it.descripcion, cantidad: it.cantidad, precio: it.precio, aplicaIva: !!it.aplicaIva })), total: totales(suyas).total });
+      if (agrupar === 'sistema') {
+        datos.grupos = agruparPorSistema(lineas, o.ordenSistemas).map(g => armarGrupo(`${g.posicion ? `${g.posicion}. ` : ''}${g.sistema}`, g.items));
+        datos.notaOrden = TEXTO_ORDEN;
+      } else {
+        const grupoDe = (it) => agrupar === 'prioridad' ? PRIO_TXT[it.prioridad || 'urgente'] : agrupar === 'categoria' ? (it.categoria || 'Sin categoría') : '';
+        const nombres = agrupar === 'prioridad' ? PRIORIDADES.map(p => PRIO_TXT[p]) : [...new Set(lineas.map(grupoDe))];
+        datos.grupos = nombres.map(nombre => armarGrupo(nombre, lineas.filter(it => grupoDe(it) === nombre))).filter(g => g.items.length);
+      }
       datos.totales = totales(lineas);
       datos.reprobar = tipo === 'cotizacion' && !!rep?.reprobarDespues;
       const titulo = tipo === 'cuenta_cobro' ? 'Cuenta de cobro' : 'Cotización';
       mensaje = [`*${titulo} ${o.placa}* - ${o.marca} ${o.modelo}`,
+        ...(datos.notaOrden ? ['', `_${datos.notaOrden}_`] : []),
         ...datos.grupos.flatMap(g => [...(g.nombre ? ['', `*${g.nombre}*`] : ['']), ...g.items.map(i => `- ${i.descripcion} x${i.cantidad}: $${miles(i.precio * i.cantidad * (i.aplicaIva ? 1.19 : 1))}`)]),
         '', ...(datos.totales.iva ? [`Subtotal: $${miles(datos.totales.subtotal)}`, `IVA: $${miles(datos.totales.iva)}`] : []), `*TOTAL: $${miles(datos.totales.total)}*`,
         ...(observacion ? ['', observacion] : [])].join('\n');

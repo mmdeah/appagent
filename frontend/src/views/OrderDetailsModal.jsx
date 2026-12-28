@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { API_URL, BACKEND_URL, fetchOrdersResumen } from '../api';
-import { Printer, CheckCircle, X, Plus, Trash2, Camera, Edit2, Save, FileText, Upload, Download, Search, MoveRight } from 'lucide-react';
+import { Printer, CheckCircle, X, Plus, Trash2, Camera, Edit2, Save, FileText, Upload, Download, Search, MoveRight, ArrowUp, ArrowDown } from 'lucide-react';
 import { getQuoteSlot } from '../quoteUtils';
+import { SIN_CATEGORIA, TEXTO_ORDEN, agruparPorSistema } from '../ordenSistemas';
 import { DESGASTE_OPCIONES, esFrenoDesgastable, desgasteLista, desgasteTxt, desgasteTxtCap, faltaCausaDesgaste } from '../desgaste';
 
 const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
@@ -301,12 +302,81 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
     localStorage.setItem('quote_show_priority', String(next));
     if (next && showCategoria) { setShowCategoria(false); localStorage.setItem('quote_show_categoria', 'false'); }
   };
-  const toggleCategoria = () => {
-    const next = !showCategoria;
+  // ── Orden de reparación por sistema (lo define el técnico; el admin lo ajusta) ──
+  const [ordenSistemas, setOrdenSistemas] = useState(order.ordenSistemas || []);
+  const [mostrarOrden, setMostrarOrden] = useState(order.mostrarOrdenSugerido !== false);
+  const guardarEnOrden = async (cambios) => {
+    Object.assign(order, cambios);
+    try {
+      const res = await fetch(`${API_URL}/orders/${order.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cambios)
+      });
+      if (!res.ok) throw new Error('El servidor rechazó el cambio');
+      onUpdate && onUpdate();
+    } catch (e) {
+      console.error(e);
+      showStatus('No se pudo guardar el cambio. Revisa tu conexión.', 'error');
+    }
+  };
+  // Revisiones antiguas: tenían urgencia ítem por ítem y se siguen viendo así.
+  const porPrioridadAntigua = ordenSistemas.length === 0 && (
+    (reportData?.items || []).some(i => i.prioridad) ||
+    [1, 2].some(n => (quotes[n]?.items || []).some(i => i.prioridad && i.prioridad !== 'urgente'))
+  );
+  const agrupaSistema = mostrarOrden && ordenSistemas.length > 0;
+  const interruptorOrden = porPrioridadAntigua ? showPriority : mostrarOrden;
+  const categoriaActiva = showCategoria && !(porPrioridadAntigua ? showPriority : agrupaSistema);
+
+  const toggleMostrarOrden = () => {
+    if (porPrioridadAntigua) return togglePriority();
+    const next = !mostrarOrden;
+    setMostrarOrden(next);
+    guardarEnOrden({ mostrarOrdenSugerido: next });
+    if (next && showCategoria) { setShowCategoria(false); localStorage.setItem('quote_show_categoria', 'false'); }
+  };
+  const alternarCategorias = () => {
+    const next = !categoriaActiva;
     setShowCategoria(next);
     localStorage.setItem('quote_show_categoria', String(next));
-    if (next && showPriority) { setShowPriority(false); localStorage.setItem('quote_show_priority', 'false'); }
+    if (!next) return;
+    if (showPriority) { setShowPriority(false); localStorage.setItem('quote_show_priority', 'false'); }
+    if (agrupaSistema) { setMostrarOrden(false); guardarEnOrden({ mostrarOrdenSugerido: false }); }
   };
+  const cambiarOrdenSistemas = (lista) => {
+    setOrdenSistemas(lista);
+    guardarEnOrden({ ordenSistemas: lista });
+  };
+  // Para cotizaciones sin orden del técnico (manuales o antiguas): lo crea el admin.
+  const definirOrden = () => {
+    const lista = agruparPorSistema(quoteItems).map(g => g.sistema).filter(c => c !== SIN_CATEGORIA && c !== 'Insumos');
+    if (!lista.length) { showStatus('Primero pon los ítems en una categoría.', 'error'); return; }
+    setMostrarOrden(true);
+    setOrdenSistemas(lista);
+    guardarEnOrden({ ordenSistemas: lista, mostrarOrdenSugerido: true });
+  };
+  const moverSistema = (sistema, paso) => {
+    const visibles = agruparPorSistema(quoteItems, ordenSistemas).map(g => g.sistema);
+    const i = visibles.indexOf(sistema), j = i + paso;
+    if (i < 0 || j < 0 || j >= visibles.length) return;
+    const otro = visibles[j];
+    [visibles[i], visibles[j]] = [visibles[j], visibles[i]];
+    // Los que ya tenían número (más el que se movió) quedan numerados; los que no
+    // aparecen en esta cotización conservan su puesto.
+    const numerados = visibles.filter(c => ordenSistemas.includes(c) || c === sistema || c === otro);
+    const cola = [...numerados];
+    const nueva = ordenSistemas.map(c => numerados.includes(c) ? cola.shift() : c);
+    cambiarOrdenSistemas([...nueva, ...cola]);
+  };
+  const moverItem = (a, b) => {
+    const q = [...quoteItems];
+    [q[a], q[b]] = [q[b], q[a]];
+    setQuoteItems(q);
+  };
+  const [categoriaNueva, setCategoriaNueva] = useState('');
+  const itemVacio = (categoria) => ({ descripcion: '', cantidad: 1, precio: 0, aplicaIva: false, prioridad: 'urgente', ...(categoria ? { categoria } : {}) });
+  // Pide el nombre cuando se elige «Nueva categoría…».
+  const resolverCategoria = (v) => (v === '__nueva__' ? (window.prompt('Nombre de la nueva categoría:') || '').trim() : v);
+
   const [editedOrder, setEditedOrder] = useState({ ...order });
   const [showAddItem, setShowAddItem] = useState(false);
   const [newItem, setNewItem] = useState({ category: '', item: '', state: 'Malo', manoObra: '', requiereRepuesto: false, cantidadRepuesto: 1, valorRepuesto: '', recibeReparacion: false, valorReparacion: '', desgaste: [] });
@@ -402,13 +472,13 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
         headers: { 'Content-Type': 'application/json' },
         // Sin `fotos`: se guardan por su propio camino y, si la orden se abrió
         // sin fotos (carga rápida), mandarlas aquí las borraría.
-        body: JSON.stringify((({ fotos: _f, ...resto }) => resto)(editedOrder))
+        body: JSON.stringify((({ fotos: _f, ordenSistemas: _o, mostrarOrdenSugerido: _m, ...resto }) => resto)(editedOrder))
       });
       if (res.ok) {
         showStatus('Información actualizada correctamente');
         setIsEditingInfo(false);
         // Recargar la página o actualizar el estado padre sería ideal, pero por ahora actualizamos el local
-        Object.assign(order, (({ fotos: _f, ...resto }) => resto)(editedOrder));
+        Object.assign(order, (({ fotos: _f, ordenSistemas: _o, mostrarOrdenSugerido: _m, ...resto }) => resto)(editedOrder));
       }
     } catch (err) {
       showStatus('Error al actualizar la información', 'error');
@@ -588,7 +658,12 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
     // Los dos modos de agrupación (prioridad / categoría) son mutuamente
     // excluyentes — si ninguno está activo, o es una cuenta de cobro, se
     // imprime como lista plana sin agrupar.
-    const groupMode = mainTitle === 'CUENTA DE COBRO' ? null : (showPriority ? 'prioridad' : (showCategoria ? 'categoria' : null));
+    const groupMode = mainTitle === 'CUENTA DE COBRO' ? null
+      : agrupaSistema && quoteItems.some(it => ordenSistemas.includes(it.categoria)) ? 'sistema'
+      : (porPrioridadAntigua && showPriority) ? 'prioridad'
+      : categoriaActiva ? 'categoria' : null;
+    // La columna extra solo existe al agrupar por prioridad o categoría.
+    const columnaExtra = groupMode === 'prioridad' || groupMode === 'categoria';
     const isCuentaCobro = !groupMode;
     const prioOrder = ['urgente', 'plazo_medio', 'plazo_largo'];
     const prioMap = {
@@ -658,6 +733,31 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
             </tr>`;
         });
         rows += `<tr style="background:${p.headerBg}"><td colspan="6" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${p.label}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(groupTotal)} COP</td></tr>`;
+      });
+    } else if (groupMode === 'sistema') {
+      // Cotización: agrupada por sistema, en el orden de reparación sugerido
+      agruparPorSistema(quoteItems, ordenSistemas).forEach((g, gi) => {
+        const p = catPalette[gi % catPalette.length];
+        const nombre = `${g.posicion ? `${g.posicion}. ` : ''}${escHtml(g.sistema)}`;
+        const groupTotal = g.entradas.reduce((acc, { it }) => {
+          const lt = precioEfectivo(it) * it.cantidad;
+          return acc + (it.aplicaIva ? lt * 1.19 : lt);
+        }, 0);
+        rows += `<tr><td colspan="6" style="background:${p.headerBg};color:${p.color};font-weight:800;font-size:0.9rem;padding:6px 10px">${nombre}</td></tr>`;
+        g.entradas.forEach(({ it }) => {
+          const lineTotal = precioEfectivo(it) * it.cantidad;
+          const lineIva = it.aplicaIva ? lineTotal * 0.19 : 0;
+          rows += `
+            <tr>
+              <td class="col-num">${globalNum++}</td>
+              <td class="col-desc">${it.descripcion}</td>
+              <td style="text-align:center">${it.cantidad}</td>
+              <td class="col-price">$${fmt(precioEfectivo(it))} COP</td>
+              <td class="col-iva">${lineIva > 0 ? '$' + fmt(lineIva) + ' COP' : '—'}</td>
+              <td class="col-total">$${fmt(lineTotal + lineIva)} COP</td>
+            </tr>`;
+        });
+        rows += `<tr style="background:${p.headerBg}"><td colspan="5" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${escHtml(g.sistema)}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(groupTotal)} COP</td></tr>`;
       });
     } else {
       // Cotización: agrupada por categoría (Frenos, Suspensión, etc.)
@@ -732,11 +832,17 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
         <div style="font-size: 12.5px; color: #1e293b; line-height: 1.55; white-space: pre-wrap;">${escHtml(obsAprobadaTexto)}</div>
       </div>` : ''}
 
+      ${groupMode === 'sistema' ? `
+      <div style="margin: 0 0 18px; padding: 12px 16px; background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 6px solid #16a34a; border-radius: 8px; page-break-inside: avoid;">
+        <div style="font-size: 13px; font-weight: 700; color: #166534; margin-bottom: 4px;">Orden de reparación sugerido</div>
+        <div style="font-size: 12.5px; color: #14532d; line-height: 1.55;">${TEXTO_ORDEN}</div>
+      </div>` : ''}
+
       <div class="section-header">Servicios Cotizados</div>
       <table>
         <thead>
           <tr>
-            <th>#</th><th>Descripción</th>${groupMode ? `<th style="text-align:center">${groupMode === 'prioridad' ? 'Prioridad' : 'Categoría'}</th>` : ''}<th style="text-align:center">Cant.</th><th style="text-align:right">Precio Unit.</th><th style="text-align:right">IVA</th><th style="text-align:right">Total</th>
+            <th>#</th><th>Descripción</th>${columnaExtra ? `<th style="text-align:center">${groupMode === 'prioridad' ? 'Prioridad' : 'Categoría'}</th>` : ''}<th style="text-align:center">Cant.</th><th style="text-align:right">Precio Unit.</th><th style="text-align:right">IVA</th><th style="text-align:right">Total</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -1027,6 +1133,12 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
     return { sub, iva, total: sub + iva };
   };
   const totals = calcTotals();
+  const categoriasDisponibles = [...new Set([
+    ...REPORT_CATEGORIES,
+    ...(reportData?.items || []).map(i => i.category),
+    ...[1, 2].flatMap(n => (quotes[n]?.items || []).map(i => i.categoria)),
+    categoriaNueva,
+  ].filter(Boolean))];
 
   const stateColor = { Bueno: '#34d399', Regular: '#fbbf24', Malo: '#f87171' };
 
@@ -1705,20 +1817,35 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                 </div>
               )}
 
-              <table className="data-table">
+              {!fleetMode && (
+                <div className="hide-on-print" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.75rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  {agrupaSistema ? (
+                    <span><strong style={{ color: 'var(--text)' }}>Orden de reparación sugerido.</strong> Usa las flechas para cambiar el orden de los sistemas o de los ítems, y luego guarda los ítems.</span>
+                  ) : ordenSistemas.length === 0 ? (
+                    <button type="button" className="btn-secondary" style={{ fontSize: '0.8rem' }} onClick={definirOrden}>Definir orden de reparación por sistema</button>
+                  ) : (
+                    <span>El orden sugerido está apagado: el cliente no lo ve.</span>
+                  )}
+                </div>
+              )}
+
+              <div style={{ overflowX: 'auto' }}>
+              <table className="data-table quote-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '35%' }}>Descripción</th>
-                    <th style={{ textAlign: 'center' }}>Prioridad</th>
+                    <th style={{ width: '32%' }}>Descripción</th>
+                    {porPrioridadAntigua && <th style={{ textAlign: 'center' }}>Prioridad</th>}
+                    <th style={{ textAlign: 'center' }}>Categoría</th>
                     <th style={{ textAlign: 'center' }}>Cant.</th>
                     <th style={{ textAlign: 'center' }}>Vr. Unitario</th>
                     <th style={{ textAlign: 'center' }}>+IVA 19%</th>
                     <th style={{ textAlign: 'right' }}>Total</th>
-                    <th className={fleetMode ? undefined : 'hide-on-print'} style={{ width: fleetMode ? 90 : 40, textAlign: 'center' }}>{fleetMode ? 'Aprobación' : ''}</th>
+                    <th className={fleetMode ? undefined : 'hide-on-print'} style={{ width: fleetMode ? 90 : 96, textAlign: 'center' }}>{fleetMode ? 'Aprobación' : ''}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {quoteItems.map((it, idx) => {
+                  {(() => {
+                  const fila = (it, idx, anterior, siguiente) => {
                     const lt = precioEfectivo(it) * it.cantidad;
                     const total = it.aplicaIva ? lt * 1.19 : lt;
                     return (
@@ -1729,7 +1856,8 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                             style={{ fontSize: '0.85rem' }} />}
                           <span className={fleetMode ? undefined : 'show-on-print'}>{it.descripcion}</span>
                         </td>
-                        <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                        {porPrioridadAntigua && (
+                        <td data-label="Prioridad:" style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                           {(() => {
                             const prioridades = [
                               { key: 'urgente',     label: 'Urgente',      bg: 'rgba(239,68,68,0.15)',   color: '#ef4444', border: '#ef4444' },
@@ -1753,22 +1881,35 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                             );
                           })()}
                         </td>
-                        <td style={{ textAlign: 'center' }}>
+                        )}
+                        <td data-label="Categoría:" style={{ textAlign: 'center' }}>
+                          {!fleetMode && (
+                            <select className="hide-on-print" value={it.categoria || ''}
+                              onChange={e => { const c = resolverCategoria(e.target.value); if (e.target.value === '__nueva__' && !c) return; const q=[...quoteItems]; q[idx]={ ...q[idx], categoria: c }; setQuoteItems(q); }}
+                              style={{ fontSize: '0.78rem', padding: '0.25rem 0.3rem', borderRadius: 8, maxWidth: 140 }}>
+                              <option value="">Sin categoría</option>
+                              {categoriasDisponibles.map(c => <option key={c} value={c}>{c}</option>)}
+                              <option value="__nueva__">➕ Nueva categoría…</option>
+                            </select>
+                          )}
+                          <span className={fleetMode ? undefined : 'show-on-print'} style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{it.categoria || '—'}</span>
+                        </td>
+                        <td data-label="Cantidad:" style={{ textAlign: 'center' }}>
                           {!fleetMode && <input className="hide-on-print" type="number" step="any" min="0.1" value={it.cantidad}
                             onChange={e => { const q=[...quoteItems]; q[idx].cantidad=parseFloat(e.target.value.replace(',','.'))||1; setQuoteItems(q); }}
-                            style={{ width: 80, textAlign: 'center', fontSize: '0.9rem', padding: '0.2rem' }} />}
+                            style={{ width: 62, textAlign: 'center', fontSize: '0.9rem', padding: '0.2rem' }} />}
                           <span className={fleetMode ? undefined : 'show-on-print'}>{it.cantidad}</span>
                         </td>
-                        <td style={{ textAlign: 'center' }}>
+                        <td data-label="Vr. unitario:" style={{ textAlign: 'center' }}>
                           {!fleetMode && <input className="hide-on-print price-input" type="text" placeholder="0" value={it.precio ? fmt(it.precio) : ''}
                             onChange={e => { const q=[...quoteItems]; q[idx].precio=parseFloat(e.target.value.replace(/\D/g, ''))||0; setQuoteItems(q); }}
-                            style={{ width: 140, textAlign: 'right', fontSize: '0.9rem', padding: '0.2rem' }} />}
+                            style={{ width: 112, textAlign: 'right', fontSize: '0.9rem', padding: '0.2rem' }} />}
                           {!fleetMode && insumosExtraPorItem > 0 && (Number(it.precio) || 0) > 0 && (
                             <div className="hide-on-print" style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>+${fmt(insumosExtraPorItem)} insumos</div>
                           )}
                           <span className={fleetMode ? undefined : 'show-on-print'}>${fmt(it.precio)}</span>
                         </td>
-                        <td style={{ textAlign: 'center' }}>
+                        <td data-label="+IVA 19%:" style={{ textAlign: 'center' }}>
                           {!fleetMode && <input className="hide-on-print" type="checkbox"
                             checked={it.aplicaIva}
                             onChange={e => { const q=[...quoteItems]; q[idx].aplicaIva=e.target.checked; setQuoteItems(q); }} />}
@@ -1778,7 +1919,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                               : (it.aplicaIva ? 'Sí' : 'No')}
                           </span>
                         </td>
-                        <td style={{ textAlign: 'right', fontWeight: 700 }} className="price">${fmt(total)}</td>
+                        <td data-label="Total:" style={{ textAlign: 'right', fontWeight: 700 }} className="price">${fmt(total)}</td>
                         <td className={fleetMode ? undefined : 'hide-on-print'} style={{ textAlign: 'center' }}>
                           {fleetMode ? (
                             <div style={{ display: 'flex', gap: '0.3rem', justifyContent: 'center' }}>
@@ -1796,7 +1937,15 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                                   color: it.aprobadoFlota === false ? '#ef4444' : 'var(--text-muted)' }}>✗</button>
                             </div>
                           ) : (
-                            <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center' }}>
+                            <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center', alignItems: 'center' }}>
+                              <button type="button" title="Subir" disabled={anterior === undefined} onClick={() => moverItem(idx, anterior)}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: anterior === undefined ? 'default' : 'pointer', opacity: anterior === undefined ? 0.25 : 1, padding: 0 }}>
+                                <ArrowUp size={15} />
+                              </button>
+                              <button type="button" title="Bajar" disabled={siguiente === undefined} onClick={() => moverItem(idx, siguiente)}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: siguiente === undefined ? 'default' : 'pointer', opacity: siguiente === undefined ? 0.25 : 1, padding: 0 }}>
+                                <ArrowDown size={15} />
+                              </button>
                               <button title={activeSlot === 1 ? 'Mover al borrador' : 'Mover a la cotización real'}
                                 onClick={() => {
                                   const otherSlot = activeSlot === 1 ? 2 : 1;
@@ -1823,14 +1972,57 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                         </td>
                       </tr>
                     );
-                  })}
+                  };
+                  if (!agrupaSistema || fleetMode) {
+                    return quoteItems.map((it, i) => fila(it, i, i > 0 ? i - 1 : undefined, i < quoteItems.length - 1 ? i + 1 : undefined));
+                  }
+                  const grupos = agruparPorSistema(quoteItems, ordenSistemas);
+                  const columnas = porPrioridadAntigua ? 8 : 7;
+                  return grupos.map((g, gi) => (
+                    <React.Fragment key={g.sistema}>
+                      <tr className="hide-on-print">
+                        <td colSpan={columnas} style={{ background: 'rgba(99,102,241,0.1)', padding: '0.4rem 0.75rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 800 }}>{g.posicion ? `${g.posicion}. ` : ''}{g.sistema}</span>
+                            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                              ${fmt(g.entradas.reduce((acc, { it }) => acc + precioEfectivo(it) * it.cantidad * (it.aplicaIva ? 1.19 : 1), 0))}
+                            </span>
+                            <span style={{ marginLeft: 'auto', display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                              <button type="button" className="btn-secondary" style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem' }}
+                                onClick={() => setQuoteItems([...quoteItems, itemVacio(g.sistema === SIN_CATEGORIA ? '' : g.sistema)])}>
+                                <Plus size={12} /> ítem
+                              </button>
+                              <button type="button" title="Subir sistema" disabled={gi === 0} onClick={() => moverSistema(g.sistema, -1)}
+                                style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: gi === 0 ? 'default' : 'pointer', opacity: gi === 0 ? 0.25 : 1 }}>
+                                <ArrowUp size={17} />
+                              </button>
+                              <button type="button" title="Bajar sistema" disabled={gi === grupos.length - 1} onClick={() => moverSistema(g.sistema, 1)}
+                                style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: gi === grupos.length - 1 ? 'default' : 'pointer', opacity: gi === grupos.length - 1 ? 0.25 : 1 }}>
+                                <ArrowDown size={17} />
+                              </button>
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                      {g.entradas.map(({ it, idx }, k) => fila(it, idx, g.entradas[k - 1]?.idx, g.entradas[k + 1]?.idx))}
+                    </React.Fragment>
+                  ));
+                  })()}
                 </tbody>
               </table>
+              </div>
 
               {!fleetMode && <div className="hide-on-print" style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.75rem', marginBottom: '1.5rem' }}>
-                <button className="btn-secondary" style={{ fontSize: '0.82rem' }} onClick={() => setQuoteItems([...quoteItems, { descripcion: '', cantidad: 1, precio: 0, aplicaIva: false, prioridad: 'urgente' }])}>
+                <button className="btn-secondary" style={{ fontSize: '0.82rem' }} onClick={() => setQuoteItems([...quoteItems, itemVacio(categoriaNueva)])}>
                   <Plus size={14} /> Añadir ítem
                 </button>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>en la categoría</span>
+                <select value={categoriaNueva} onChange={e => { const c = resolverCategoria(e.target.value); setCategoriaNueva(c); }}
+                  style={{ fontSize: '0.82rem', width: 'auto', maxWidth: 220 }}>
+                  <option value="">Sin categoría</option>
+                  {[...new Set([...categoriasDisponibles, ...(categoriaNueva ? [categoriaNueva] : [])])].map(c => <option key={c} value={c}>{c}</option>)}
+                  <option value="__nueva__">➕ Nueva categoría…</option>
+                </select>
               </div>}
 
               {/* Notas (izquierda) + Totals box (derecha) */}
@@ -1866,39 +2058,39 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
 
               {!fleetMode && <div className="hide-on-print" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem', padding: '0.65rem 1rem', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', borderRadius: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>Mostrar prioridades en PDF de cotización:</span>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>{porPrioridadAntigua ? 'Mostrar prioridades en PDF de cotización:' : 'Mostrar al cliente el orden de reparación sugerido:'}</span>
                   <button
-                    onClick={togglePriority}
+                    onClick={toggleMostrarOrden}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '0.4rem',
                       padding: '0.35rem 0.9rem', borderRadius: 20, fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', transition: 'all 0.2s',
-                      background: showPriority ? 'rgba(99,102,241,0.15)' : 'rgba(107,114,128,0.1)',
-                      color: showPriority ? 'var(--primary)' : 'var(--text-muted)',
-                      border: showPriority ? '1.5px solid var(--primary)' : '1.5px solid var(--border)',
+                      background: interruptorOrden ? 'rgba(99,102,241,0.15)' : 'rgba(107,114,128,0.1)',
+                      color: interruptorOrden ? 'var(--primary)' : 'var(--text-muted)',
+                      border: interruptorOrden ? '1.5px solid var(--primary)' : '1.5px solid var(--border)',
                     }}
                   >
-                    <span style={{ width: 28, height: 16, borderRadius: 99, background: showPriority ? 'var(--primary)' : '#6b7280', display: 'inline-flex', alignItems: 'center', padding: '0 2px', transition: 'all 0.2s' }}>
-                      <span style={{ width: 12, height: 12, borderRadius: '50%', background: 'white', marginLeft: showPriority ? 'auto' : 0, transition: 'margin 0.2s' }} />
+                    <span style={{ width: 28, height: 16, borderRadius: 99, background: interruptorOrden ? 'var(--primary)' : '#6b7280', display: 'inline-flex', alignItems: 'center', padding: '0 2px', transition: 'all 0.2s' }}>
+                      <span style={{ width: 12, height: 12, borderRadius: '50%', background: 'white', marginLeft: interruptorOrden ? 'auto' : 0, transition: 'margin 0.2s' }} />
                     </span>
-                    {showPriority ? 'Activado' : 'Desactivado'}
+                    {interruptorOrden ? 'Activado' : 'Desactivado'}
                   </button>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
                   <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>Mostrar categorías en PDF de cotización:</span>
                   <button
-                    onClick={toggleCategoria}
+                    onClick={alternarCategorias}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '0.4rem',
                       padding: '0.35rem 0.9rem', borderRadius: 20, fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', transition: 'all 0.2s',
-                      background: showCategoria ? 'rgba(99,102,241,0.15)' : 'rgba(107,114,128,0.1)',
-                      color: showCategoria ? 'var(--primary)' : 'var(--text-muted)',
-                      border: showCategoria ? '1.5px solid var(--primary)' : '1.5px solid var(--border)',
+                      background: categoriaActiva ? 'rgba(99,102,241,0.15)' : 'rgba(107,114,128,0.1)',
+                      color: categoriaActiva ? 'var(--primary)' : 'var(--text-muted)',
+                      border: categoriaActiva ? '1.5px solid var(--primary)' : '1.5px solid var(--border)',
                     }}
                   >
-                    <span style={{ width: 28, height: 16, borderRadius: 99, background: showCategoria ? 'var(--primary)' : '#6b7280', display: 'inline-flex', alignItems: 'center', padding: '0 2px', transition: 'all 0.2s' }}>
-                      <span style={{ width: 12, height: 12, borderRadius: '50%', background: 'white', marginLeft: showCategoria ? 'auto' : 0, transition: 'margin 0.2s' }} />
+                    <span style={{ width: 28, height: 16, borderRadius: 99, background: categoriaActiva ? 'var(--primary)' : '#6b7280', display: 'inline-flex', alignItems: 'center', padding: '0 2px', transition: 'all 0.2s' }}>
+                      <span style={{ width: 12, height: 12, borderRadius: '50%', background: 'white', marginLeft: categoriaActiva ? 'auto' : 0, transition: 'margin 0.2s' }} />
                     </span>
-                    {showCategoria ? 'Activado' : 'Desactivado'}
+                    {categoriaActiva ? 'Activado' : 'Desactivado'}
                   </button>
                 </div>
               </div>}

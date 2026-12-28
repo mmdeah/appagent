@@ -159,6 +159,8 @@ def main():
     if d["tipo"] == "reporte":
         historia += reporte(d) + galeria(d.get("fotos") or [])
     else:
+        if d.get("notaOrden"):
+            historia += [Spacer(1, 6), caja(Paragraph(f"<b>Orden de reparación sugerido.</b> {escape(d['notaOrden'])}", BASE))]
         historia += [Paragraph("SERVICIOS COTIZADOS", SECCION)] + cotizacion(d)
     for etiqueta, valor in (("NOTAS Y GARANTÍA", o.get("notasEntrega") if d["tipo"] != "reporte" else ""),
                             ("SERVICIOS SOLICITADOS", o.get("servicios")), ("NOTAS DE RECEPCIÓN", o.get("notas"))):

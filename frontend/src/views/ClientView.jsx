@@ -3,6 +3,7 @@ import { Search, ChevronLeft, ChevronRight, ArrowRight, Calendar, Gauge, Car, Ca
 import { API_URL, getPicoYPlaca } from '../api';
 import { getQuoteSlot, calcQuoteTotals } from '../quoteUtils';
 import { desgasteTxtCap } from '../desgaste';
+import { TEXTO_ORDEN, agruparPorSistema, muestraOrdenSugerido } from '../ordenSistemas';
 
 const fmt = (n) => '$' + (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
 
@@ -395,19 +396,35 @@ export default function ClientView() {
                   <div style={{ fontSize: 12.5, color: '#6b7488', marginTop: 4 }}>Detalle de repuestos y mano de obra autorizados</div>
                 </div>
 
-                {quote.items.map((it, i) => {
-                  const lt = (parseFloat(it.precio) || 0) * (parseFloat(it.cantidad) || 0);
-                  const t = it.aplicaIva ? lt * 1.19 : lt;
-                  return (
-                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 14, padding: '11px 0', borderBottom: '1px solid rgba(255,255,255,.05)' }}>
+                {(() => {
+                  const valor = (it) => (parseFloat(it.precio) || 0) * (parseFloat(it.cantidad) || 0) * (it.aplicaIva ? 1.19 : 1);
+                  const linea = (it, key) => (
+                    <div key={key} style={{ display: 'flex', justifyContent: 'space-between', gap: 14, padding: '11px 0', borderBottom: '1px solid rgba(255,255,255,.05)' }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 14, fontWeight: 600, color: '#eef0f7', lineHeight: 1.4 }}>{it.descripcion || '—'}</div>
                         <div style={{ fontSize: 12, color: '#6b7488', marginTop: 3 }}>{it.cantidad} × {fmt(it.precio)}</div>
                       </div>
-                      <div style={{ flexShrink: 0, fontSize: 14, fontWeight: 700, color: '#f4f6fb' }}>{fmt(t)}</div>
+                      <div style={{ flexShrink: 0, fontSize: 14, fontWeight: 700, color: '#f4f6fb' }}>{fmt(valor(it))}</div>
                     </div>
                   );
-                })}
+                  if (!muestraOrdenSugerido(order, quote.items)) return quote.items.map((it, i) => linea(it, i));
+                  return (<>
+                    <div style={{ marginTop: 14, padding: '12px 14px', borderRadius: 12, background: 'rgba(61,220,151,.08)', border: '1px solid rgba(61,220,151,.22)' }}>
+                      <div style={{ fontSize: 12, fontWeight: 800, color: '#6be3ac', textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 4 }}>Orden de reparación sugerido</div>
+                      <div style={{ fontSize: 13, color: '#cfeedd', lineHeight: 1.5 }}>{TEXTO_ORDEN}</div>
+                    </div>
+                    {agruparPorSistema(quote.items, order.ordenSistemas).map(g => (
+                      <div key={g.sistema} style={{ marginTop: 16 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingBottom: 6, borderBottom: '1px solid rgba(255,255,255,.12)' }}>
+                          {g.posicion && <span style={{ flexShrink: 0, width: 26, height: 26, borderRadius: '50%', background: '#6d70f2', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800 }}>{g.posicion}</span>}
+                          <span style={{ fontSize: 14.5, fontWeight: 800, color: '#f4f6fb', flex: 1, minWidth: 0 }}>{g.sistema}</span>
+                          <span style={{ fontSize: 14, fontWeight: 800, color: '#9a9dfc' }}>{fmt(g.entradas.reduce((acc, { it }) => acc + valor(it), 0))}</span>
+                        </div>
+                        {g.entradas.map(({ it, idx }) => linea(it, idx))}
+                      </div>
+                    ))}
+                  </>);
+                })()}
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 16, paddingTop: 16, borderTop: '1px solid rgba(255,255,255,.09)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: '#9aa3b8' }}>

@@ -2,6 +2,8 @@
 // datos del cliente y vehículo, tabla, totales con IVA y nota importante).
 // Lo usa el asesor para descargar la última versión APROBADA.
 
+import { TEXTO_ORDEN, agruparPorSistema, muestraOrdenSugerido } from './ordenSistemas';
+
 const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
 const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -43,19 +45,26 @@ export function imprimirCotizacionPdf({ orden, items, titulo = 'COTIZACIÓN', ap
   };
 
   let sub = 0, iva = 0;
-  const filas = lista.map((it, i) => {
+  let numero = 0;
+  const filaDe = (it) => {
     const lt = precioEfectivo(it) * (Number(it.cantidad) || 1);
     const li = it.aplicaIva ? lt * 0.19 : 0;
     sub += lt; iva += li;
     return `<tr>
-      <td class="col-num">${i + 1}</td>
+      <td class="col-num">${++numero}</td>
       <td class="col-desc">${esc(it.descripcion)}</td>
       <td style="text-align:center">${esc(it.cantidad)}</td>
       <td class="col-price">$${fmt(precioEfectivo(it))} COP</td>
       <td class="col-iva">${li > 0 ? '$' + fmt(li) + ' COP' : '—'}</td>
       <td class="col-total">$${fmt(lt + li)} COP</td>
     </tr>`;
-  }).join('');
+  };
+  const conOrden = muestraOrdenSugerido(orden, lista);
+  const filas = !conOrden
+    ? lista.map(filaDe).join('')
+    : agruparPorSistema(lista, orden.ordenSistemas).map(g =>
+      `<tr><td colspan="6" style="background:#e0e7ff;color:#3730a3;font-weight:800;font-size:13px">${g.posicion ? `${g.posicion}. ` : ''}${esc(g.sistema)}</td></tr>`
+      + g.entradas.map(e => filaDe(e.it)).join('')).join('');
   const hoy = new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
 
   const cuerpo = `
@@ -82,6 +91,7 @@ export function imprimirCotizacionPdf({ orden, items, titulo = 'COTIZACIÓN', ap
         <div class="info-row"><span>Kilometraje:</span> <span>${orden.kilometraje ? fmt(orden.kilometraje) + ' KM' : 'N/A'}</span></div>
       </div>
     </div>
+    ${conOrden ? `<div style="margin: 0 0 18px; padding: 12px 16px; background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 6px solid #16a34a; border-radius: 8px;"><b style="color:#166534">Orden de reparación sugerido.</b> ${TEXTO_ORDEN}</div>` : ''}
     <div class="section-header">Servicios Cotizados</div>
     <table>
       <thead><tr><th>#</th><th>Descripción</th><th style="text-align:center">Cant.</th><th style="text-align:right">Precio Unit.</th><th style="text-align:right">IVA</th><th style="text-align:right">Total</th></tr></thead>

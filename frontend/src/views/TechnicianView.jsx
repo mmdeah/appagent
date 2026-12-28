@@ -3,6 +3,7 @@ import { API_URL, getPicoYPlaca, fetchOrdersResumen, citaDiaTxt } from '../api';
 import { ThemeContext } from '../App';
 import PhotoUploadModal from './PhotoUploadModal';
 import { DESGASTE_OPCIONES, esFrenoDesgastable, desgasteLista, desgasteTxt, faltaCausaDesgaste } from '../desgaste';
+import { sistemasConHallazgos } from '../ordenSistemas';
 import {
   Wrench,
   Car,
@@ -40,6 +41,8 @@ const REVISION_CATEGORIES_DEFAULT = {
 
 const DIAGNOSTICO_AREAS = ["Suspensión", "Frenos", "Motor", "Caja de Cambios", "Clutch / Embrague", "Sistema de Refrigeración", "Inyección", "Sistema Eléctrico"];
 
+const ITEM_DIAGNOSTICO = 'Diagnóstico de falla';
+
 const kmNum = (k) => parseInt(String(k ?? '').replace(/\D/g, ''), 10) || 0;
 
 // La lista del técnico llega sin fotos (solo texto); fotosTipos dice qué tipos hay.
@@ -60,6 +63,10 @@ export default function TechnicianView() {
   const [bornes, setBornes] = useState(null); // estado de los bornes de la batería: 'bien' | 'mal' | null
   const [reprobar, setReprobar] = useState(false); // corregir primero y volver a probar con el escáner
   const [scannerFotos, setScannerFotos] = useState([]); // fotos del escáner con los códigos de avería (una o varias)
+  const [falloActual, setFalloActual] = useState(null); // ¿el escáner muestra una falla actual? 'si' | 'no' | null
+  const [valorDiag, setValorDiag] = useState(''); // valor del diagnóstico de falla (opcional; lo puede poner el admin)
+  const [porOrdenar, setPorOrdenar] = useState(null); // sistemas con hallazgos, mientras se pregunta el orden
+  const [elegidos, setElegidos] = useState([]); // orden que va marcando el técnico (más urgente primero)
   const [statusMsg, setStatusMsg] = useState({ text: '', type: '' });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -67,7 +74,6 @@ export default function TechnicianView() {
   const [showPhotoUpload, setShowPhotoUpload] = useState(false);
   
   const [revisionCategories, setRevisionCategories] = useState(REVISION_CATEGORIES_DEFAULT);
-  const [pendingPriority, setPendingPriority] = useState(null); // { category, item }
 
   const fetchConfig = async () => {
     try {
@@ -147,7 +153,12 @@ export default function TechnicianView() {
     setPernosFoto(draft?.pernosFoto || null);
     setBornes(draft?.bornes || null);
     setObservacion(draft?.observacion || '');
-    setPendingPriority(null);
+    // Si ya se había subido una revisión, se conserva lo respondido sobre la falla.
+    const previo = (o.reports || []).slice().sort((a, b) => new Date(b.fecha) - new Date(a.fecha))[0];
+    const diagPrevio = previo?.items?.find(i => i.item === ITEM_DIAGNOSTICO);
+    setFalloActual(draft?.falloActual ?? (previo?.falloActual === undefined ? null : (previo.falloActual ? 'si' : 'no')));
+    setValorDiag(draft?.valorDiag ?? (Number(diagPrevio?.manoObra) > 0 ? String(diagPrevio.manoObra) : ''));
+    setPorOrdenar(null);
     setKmInput(''); setKmError('');
     setSelectedOrder(o);
     try { localStorage.setItem(ACTIVE_KEY, String(o.id)); } catch { /* sin espacio/bloqueado */ }
@@ -170,14 +181,14 @@ export default function TechnicianView() {
     const hasData = Object.keys(reportData).length > 0
       || scannerFotos.length > 0
       || pernos || bornes || observacion
-      || reprobar;
+      || reprobar || falloActual;
     if (!hasData) return;
     try {
-      localStorage.setItem(draftKey(selectedOrder.id), JSON.stringify({ reportData, scannerFotos, reprobar, pernos, pernosFoto, bornes, observacion, savedAt: Date.now() }));
+      localStorage.setItem(draftKey(selectedOrder.id), JSON.stringify({ reportData, scannerFotos, reprobar, pernos, pernosFoto, bornes, observacion, falloActual, valorDiag, savedAt: Date.now() }));
     } catch (e) {
       console.warn('No se pudo guardar el borrador de la revisión', e);
     }
-  }, [selectedOrder, reportData, scannerFotos, reprobar, pernos, pernosFoto, bornes, observacion]);
+  }, [selectedOrder, reportData, scannerFotos, reprobar, pernos, pernosFoto, bornes, observacion, falloActual, valorDiag]);
 
   // Si la app se recargó con una revisión a medias, reabre esa orden sola
   // apenas cargue la lista de vehículos (una sola vez).
@@ -191,17 +202,12 @@ export default function TechnicianView() {
     if (o) openOrder(o);
   }, [loading, orders]);
 
-  const handleItemStateChange = (category, item, state, prioridad) => {
-    if (state === 'Malo' && !prioridad) {
-      setPendingPriority({ category, item });
-      return;
-    }
-    setPendingPriority(null);
+  const handleItemStateChange = (category, item, state) => {
     setReportData(prev => {
       const key = `${category}-${item}`;
       const current = prev[key] || {};
       // Sin estado (checkbox desmarcado) o repetir el mismo estado ya activo = quitar el ítem del reporte
-      if (!state || (current.state === state && !prioridad)) {
+      if (!state || current.state === state) {
         const next = { ...prev };
         delete next[key];
         return next;
@@ -210,7 +216,7 @@ export default function TechnicianView() {
       return {
         ...prev,
         // La causa del desgaste solo aplica mientras el ítem esté en "Malo".
-        [key]: { ...(state === 'Malo' ? current : sinDesgaste), state, category, item, prioridad: prioridad || current.prioridad, requiereRepuesto: state === 'Malo' ? true : current.requiereRepuesto }
+        [key]: { ...(state === 'Malo' ? current : sinDesgaste), state, category, item, requiereRepuesto: state === 'Malo' ? true : current.requiereRepuesto }
       };
     });
   };
@@ -224,12 +230,6 @@ export default function TechnicianView() {
       return { ...prev, [key]: { ...prev[key], desgaste: DESGASTE_OPCIONES.map(o => o.key).filter(k => nueva.includes(k)) } };
     });
   };
-
-  const PRIORIDADES = [
-    { key: 'urgente',     label: 'Urgente',      color: '#ef4444', bg: 'rgba(239,68,68,0.15)',   border: 'rgba(239,68,68,0.5)' },
-    { key: 'plazo_medio', label: 'Plazo Medio',  color: '#f59e0b', bg: 'rgba(245,158,11,0.15)', border: 'rgba(245,158,11,0.5)' },
-    { key: 'plazo_largo', label: 'Plazo Largo',  color: '#10b981', bg: 'rgba(16,185,129,0.15)', border: 'rgba(16,185,129,0.5)' },
-  ];
 
   const handleDetail = (category, item, field, value) => {
     setReportData(prev => ({
@@ -309,7 +309,7 @@ export default function TechnicianView() {
     }
   };
 
-  const buildWhatsAppMessage = (items, nScannerFotos) => {
+  const buildWhatsAppMessage = (items, nScannerFotos, ordenSistemas) => {
     const o = selectedOrder;
     const fecha = new Date().toLocaleDateString('es-CO');
     const fmtNum = (n) => Number(n || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
@@ -363,6 +363,12 @@ export default function TechnicianView() {
       msg += `\n`;
     }
 
+    if (ordenSistemas.length > 0) {
+      msg += `*ORDEN SUGERIDO DE REPARACION:*\n`;
+      ordenSistemas.forEach((s, i) => { msg += `${i + 1}. ${s}\n`; });
+      msg += `\n`;
+    }
+    msg += `*FALLA ACTUAL (ESCANER):* ${falloActual === 'si' ? 'SI' : 'NO'}\n`;
     msg += `*PERNOS DE SEGURIDAD:* ${pernos === 'si' ? 'SI (foto del seguro adjunta en el informe)' : 'NO'}\n`;
     msg += `*BORNES DE BATERIA:* ${bornes === 'mal' ? 'MAL' : 'BIEN'}\n`;
     if (nScannerFotos > 0) {
@@ -443,6 +449,22 @@ export default function TechnicianView() {
       setAlerta({ titulo: 'Falta la foto del escáner', texto: 'No puedes subir el reporte sin adjuntar al menos una foto del escáner con los códigos de avería. Tómala en la sección "Escáner — códigos de avería" al final del formulario y vuelve a intentar.' });
       return;
     }
+    if (!falloActual) {
+      setAlerta({ titulo: 'Falta responder sobre la falla', texto: 'Indica si el escáner muestra una falla actual (Sí o No), debajo de las fotos del escáner.' });
+      return;
+    }
+    // Último paso: en qué orden se deben reparar los sistemas con hallazgos.
+    const sistemas = sistemasConHallazgos(armarItems().items);
+    if (sistemas.length > 1) {
+      setElegidos((selectedOrder.ordenSistemas || []).filter(x => sistemas.includes(x)));
+      setPorOrdenar(sistemas);
+      return;
+    }
+    enviarReporte(sistemas);
+  };
+
+  // Arma los ítems tal como se van a subir (y las fotos de hallazgos aparte).
+  const armarItems = () => {
     // Cualquier ítem de Insumos/Servicios Especializados solo llega a reportData
     // marcado por el técnico (el checkbox); nunca debe subirse con estado vacío —
     // si así queda, se ve como "NULL" en el reporte y además transferToQuote() en
@@ -457,15 +479,25 @@ export default function TechnicianView() {
     const fotosHallazgos = itemsRaw
       .filter(it => it.foto)
       .map(it => ({ src: it.foto, descripcion: `${it.item} — ${it.category} (Malo)` }));
-    const items = itemsRaw.map(({ foto, ...rest }) => rest);
+    const items = itemsRaw.map(({ foto, prioridad, ...rest }) => rest);
     // Los bornes entran como un ítem más del reporte (si están mal, urgente).
     if (!items.some(i => i.item === 'Bornes de la batería')) {
       items.push({
         category: 'Batería / Eléctrico', item: 'Bornes de la batería',
         state: bornes === 'mal' ? 'Malo' : 'Bueno',
-        ...(bornes === 'mal' ? { prioridad: 'urgente', requiereRepuesto: false, recibeReparacion: true } : {})
+        ...(bornes === 'mal' ? { requiereRepuesto: false, recibeReparacion: true } : {})
       });
     }
+    // Falla actual en el escáner: entra sola como servicio de diagnóstico ($0 si nadie puso valor).
+    if (falloActual === 'si') {
+      items.push({ category: 'Servicios Especializados', item: ITEM_DIAGNOSTICO, state: 'Realizar', manoObra: valorDiag || '0' });
+    }
+    return { items, fotosHallazgos };
+  };
+
+  const enviarReporte = async (ordenSistemas) => {
+    setPorOrdenar(null);
+    const { items, fotosHallazgos } = armarItems();
     const fotoPernos = pernos === 'si' && pernosFoto
       ? [{ src: pernosFoto, descripcion: 'Seguro de los pernos de seguridad', tipo: 'pernos' }]
       : [];
@@ -474,7 +506,7 @@ export default function TechnicianView() {
     }));
 
     // Abrir WhatsApp ANTES del await para evitar bloqueo de popup del navegador
-    const mensaje = buildWhatsAppMessage(items, fotosEscaner.length);
+    const mensaje = buildWhatsAppMessage(items, fotosEscaner.length, ordenSistemas);
     const waUrl = `https://wa.me/573014697942?text=${encodeURIComponent(mensaje)}`;
     window.open(waUrl, '_blank');
 
@@ -485,6 +517,7 @@ export default function TechnicianView() {
       precioDiagnostico: 0,
       reprobarDespues: reprobar,
       pernosSeguridad: pernos === 'si',
+      falloActual: falloActual === 'si',
       fecha: new Date().toISOString()
     };
     try {
@@ -523,6 +556,10 @@ export default function TechnicianView() {
         ? { observacionGeneral: existing.observacionGeneral, observacionGeneralOriginal: existing.observacionGeneralOriginal, observacionAprobada: existing.observacionAprobada }
         : (obs ? { observacionGeneral: obs, observacionGeneralOriginal: obs, observacionAprobada: false } : {});
       Object.assign(payload, obsCampos);
+      // Si el admin ya le puso valor al diagnóstico y el técnico no escribió uno, se conserva.
+      const diag = payload.items.find(i => i.item === ITEM_DIAGNOSTICO);
+      const diagAnterior = existing?.items?.find(i => i.item === ITEM_DIAGNOSTICO);
+      if (diag && !valorDiag && Number(diagAnterior?.manoObra) > 0) diag.manoObra = diagAnterior.manoObra;
 
       const reportRes = existing
         ? await fetch(`${API_URL}/reports/${existing.id}`, {
@@ -536,6 +573,11 @@ export default function TechnicianView() {
             body: JSON.stringify(payload)
           });
       if (!reportRes.ok) throw new Error('El servidor rechazó el reporte');
+      const ordenRes = await fetch(`${API_URL}/orders/${selectedOrder.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ordenSistemas })
+      });
+      if (!ordenRes.ok) throw new Error('El servidor rechazó el orden de reparación');
       clearDraft(selectedOrder.id);
       setStatusMsg({ text: '✓ Reporte subido — revisa WhatsApp', type: 'success' });
       setTimeout(() => {
@@ -543,7 +585,7 @@ export default function TechnicianView() {
         setReportData({});
         setScannerFotos([]);
         setPernos(null); setPernosFoto(null); setBornes(null); setObservacion('');
-        setReprobar(false);
+        setReprobar(false); setFalloActual(null); setValorDiag('');
         setStatusMsg({ text: '', type: '' });
         fetchOrders();
       }, 2000);
@@ -663,41 +705,14 @@ export default function TechnicianView() {
 
                   const isGood = data?.state === 'Bueno';
                   const isBad = data?.state === 'Malo';
-                  const isPending = pendingPriority?.category === category && pendingPriority?.item === item;
-                  const curPrio = PRIORIDADES.find(p => p.key === data?.prioridad);
                   return (
                     <div key={item} style={{ marginBottom: '0.75rem', paddingBottom: '0.75rem', borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '1.1rem', fontWeight: 600 }}>
-                          {item}
-                          {isBad && curPrio && (
-                            <span style={{ marginLeft: '0.5rem', fontSize: '0.72rem', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: 8, background: curPrio.bg, color: curPrio.color, border: `1px solid ${curPrio.border}` }}>
-                              {curPrio.label}
-                            </span>
-                          )}
-                        </span>
-                        {isPending ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', alignItems: 'flex-end' }}>
-                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#ef4444' }}>¿Qué tan urgente es?</span>
-                            <div style={{ display: 'flex', gap: '0.3rem' }}>
-                              {PRIORIDADES.map(p => (
-                                <button key={p.key} type="button"
-                                  style={{ padding: '0.3rem 0.65rem', fontSize: '0.82rem', fontWeight: 700, borderRadius: 8, border: `1.5px solid ${p.border}`, background: p.bg, color: p.color, cursor: 'pointer' }}
-                                  onClick={() => handleItemStateChange(category, item, 'Malo', p.key)}>
-                                  {p.label}
-                                </button>
-                              ))}
-                              <button type="button"
-                                style={{ padding: '0.3rem 0.5rem', fontSize: '0.82rem', borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}
-                                onClick={() => setPendingPriority(null)}>✕</button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', gap: '0.3rem' }}>
-                            <button type="button" className={isGood ? 'state-btn good' : 'state-btn'} style={{ padding: '0.3rem 0.6rem', fontSize: '0.85rem' }} onClick={() => handleItemStateChange(category, item, 'Bueno')}>Bueno</button>
-                            <button type="button" className={isBad ? 'state-btn bad' : 'state-btn'} style={{ padding: '0.3rem 0.6rem', fontSize: '0.85rem' }} onClick={() => handleItemStateChange(category, item, 'Malo')}>Malo</button>
-                          </div>
-                        )}
+                        <span style={{ fontSize: '1.1rem', fontWeight: 600 }}>{item}</span>
+                        <div style={{ display: 'flex', gap: '0.3rem' }}>
+                          <button type="button" className={isGood ? 'state-btn good' : 'state-btn'} style={{ padding: '0.3rem 0.6rem', fontSize: '0.85rem' }} onClick={() => handleItemStateChange(category, item, 'Bueno')}>Bueno</button>
+                          <button type="button" className={isBad ? 'state-btn bad' : 'state-btn'} style={{ padding: '0.3rem 0.6rem', fontSize: '0.85rem' }} onClick={() => handleItemStateChange(category, item, 'Malo')}>Malo</button>
+                        </div>
                       </div>
                       {isBad && esFrenoDesgastable(item, category) && (
                         <div style={{ marginTop: '0.75rem', padding: '0.75rem', borderRadius: 10, background: 'var(--bg)', border: `1.5px solid ${desgasteLista(data).length ? 'rgba(16,185,129,0.5)' : 'rgba(239,68,68,0.6)'}` }}>
@@ -827,6 +842,22 @@ export default function TechnicianView() {
                 <Camera size={18} /> {scannerFotos.length > 0 ? 'Agregar otra foto del escáner' : 'Tomar foto del escáner'}
                 <input type="file" accept="image/*" capture="environment" multiple style={{ display: 'none' }} onChange={e => { handleScannerPhoto(e.target.files); e.target.value = ''; }} />
               </label>
+
+              <div style={{ marginTop: '1rem', paddingTop: '0.9rem', borderTop: '1px solid var(--border)' }}>
+                <div style={{ fontWeight: 800, marginBottom: '0.5rem', color: falloActual ? 'var(--text)' : 'var(--warning)' }}>¿Hay una falla actual? *</div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button type="button" className={falloActual === 'si' ? 'state-btn bad' : 'state-btn'} style={{ padding: '0.5rem 1.4rem', fontSize: '1rem' }} onClick={() => setFalloActual('si')}>Sí</button>
+                  <button type="button" className={falloActual === 'no' ? 'state-btn good' : 'state-btn'} style={{ padding: '0.5rem 1.4rem', fontSize: '1rem' }} onClick={() => { setFalloActual('no'); setValorDiag(''); }}>No</button>
+                </div>
+                {falloActual === 'si' && (
+                  <div style={{ marginTop: '0.75rem' }}>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 700 }}>Valor del diagnóstico de falla ($):
+                      <input type="text" inputMode="numeric" className="price-input" placeholder="0" value={valorDiag ? fmt(valorDiag) : ''} onChange={e => setValorDiag(e.target.value.replace(/\D/g, ''))} />
+                    </label>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>Se agrega solo al reporte como «Diagnóstico de falla». Si lo dejas vacío queda en $0 y lo define el administrador.</div>
+                  </div>
+                )}
+              </div>
             </div>
 
             <button className="btn-success" style={{ width: '100%', padding: '1rem', fontSize: '1.1rem', fontWeight: 900, marginTop: '1.5rem', borderRadius: 12, display: 'block' }} onClick={submitReport}>SUBIR REVISIÓN</button>
@@ -926,6 +957,40 @@ export default function TechnicianView() {
               </button>
             </form>
             <button type="button" className="btn-secondary" onClick={closeOrder} style={{ width: '100%', justifyContent: 'center', marginTop: '0.6rem' }}>Volver</button>
+          </div>
+        </div>
+      )}
+      {selectedOrder && porOrdenar && (
+        <div className="modal-overlay" style={{ zIndex: 1250 }}>
+          <div className="modal-box" style={{ maxWidth: 440, maxHeight: '92vh', overflowY: 'auto' }}>
+            <h2 style={{ fontSize: '1.3rem', fontWeight: 900, marginBottom: '0.4rem' }}>¿En qué orden se debe reparar?</h2>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: 1.45, marginBottom: '1rem' }}>
+              Toca los sistemas empezando por el <strong>más urgente</strong> y termina por el que puede esperar.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              {porOrdenar.map(sistema => {
+                const pos = elegidos.indexOf(sistema) + 1;
+                const hallazgos = armarItems().items.filter(i => i.category === sistema && i.state !== 'Bueno').map(i => i.item);
+                return (
+                  <button key={sistema} type="button"
+                    onClick={() => setElegidos(prev => prev.includes(sistema) ? prev.filter(x => x !== sistema) : [...prev, sistema])}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', textAlign: 'left', padding: '0.75rem', borderRadius: 12, cursor: 'pointer', color: 'var(--text)',
+                      border: pos ? '2px solid var(--primary)' : '1.5px dashed var(--border)', background: pos ? 'rgba(99,102,241,0.14)' : 'transparent' }}>
+                    <span style={{ flexShrink: 0, width: 34, height: 34, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900,
+                      background: pos ? 'var(--primary)' : 'var(--bg)', color: pos ? 'white' : 'var(--text-muted)' }}>{pos || ''}</span>
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: 'block', fontWeight: 800, fontSize: '1.05rem' }}>{sistema}</span>
+                      <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{hallazgos.join(', ')}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <button type="button" className="btn-success" disabled={elegidos.length !== porOrdenar.length} onClick={() => enviarReporte(elegidos)}
+              style={{ width: '100%', justifyContent: 'center', padding: '0.9rem', fontWeight: 900, marginTop: '1rem', opacity: elegidos.length === porOrdenar.length ? 1 : 0.5 }}>
+              SUBIR REVISIÓN
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setPorOrdenar(null)} style={{ width: '100%', justifyContent: 'center', marginTop: '0.6rem' }}>Volver a la revisión</button>
           </div>
         </div>
       )}

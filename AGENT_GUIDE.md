@@ -133,7 +133,12 @@ Recepción → Proceso → Calidad → Docs Rápidos → Entregado
 }
 ```
 
-**Valores de `prioridad`:**
+> **Orden de reparación (actual):** la urgencia ya no se define ítem por ítem sino por sistema.
+> El técnico la elige al terminar la revisión y queda en `order.ordenSistemas` (categorías, de la más
+> urgente a la que puede esperar); `order.mostrarOrdenSugerido: false` la oculta al cliente. Cada línea
+> de cotización lleva `categoria`. `prioridad` solo se conserva en las órdenes antiguas.
+
+**Valores de `prioridad` (órdenes antiguas):**
 | Valor | Significado | Color en UI |
 |---|---|---|
 | `urgente` | Atención inmediata | Rojo |
@@ -511,13 +516,13 @@ Al hacer clic en cualquier orden del Kanban o Historial se abre el modal con est
 
 ### 9.1 Cotización PDF
 - Generado en el navegador (JavaScript, sin servidor)
-- Ítems ordenados por prioridad: Urgente → Plazo Medio → Plazo Largo
-- Subtotales por grupo de prioridad
-- La columna de prioridad se puede activar/desactivar con un toggle
+- Ítems agrupados por sistema, en el orden de reparación sugerido, con subtotal por sistema
+- El orden sugerido se puede activar/desactivar con un botón (también afecta la vista del cliente)
+- Órdenes antiguas: agrupadas por prioridad (Urgente → Plazo Medio → Plazo Largo)
 - Incluye datos del cliente, vehículo, totales con IVA
 
 ### 9.2 Cuenta de Cobro PDF
-- Igual que cotización pero SIN columna de prioridad ni agrupaciones
+- Igual que cotización pero SIN agrupaciones
 - Lista simple de servicios prestados
 - Se genera cuando la orden está en estado `Entregado` o `Docs Rápidos`
 
