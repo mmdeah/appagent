@@ -4,7 +4,7 @@
 
 import { TEXTO_ORDEN, agruparPorSistema, muestraOrdenSugerido } from './ordenSistemas';
 
-const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
+const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const ESTILOS = `
@@ -56,7 +56,7 @@ export function imprimirCotizacionPdf({ orden, items, titulo = 'COTIZACIÓN', ap
       <td style="text-align:center">${esc(it.cantidad)}</td>
       <td class="col-price">$${fmt(precioEfectivo(it))} COP</td>
       <td class="col-iva">${li > 0 ? '$' + fmt(li) + ' COP' : '—'}</td>
-      <td class="col-total">$${fmt(lt + li)} COP</td>
+      <td class="col-total">$${fmt(Math.round(lt + li))} COP</td>
     </tr>`;
   };
   const conOrden = muestraOrdenSugerido(orden, lista);
@@ -100,7 +100,7 @@ export function imprimirCotizacionPdf({ orden, items, titulo = 'COTIZACIÓN', ap
     <div class="totals-container">
       <div class="total-row"><span>Subtotal:</span> <span>$${fmt(sub)} COP</span></div>
       <div class="total-row"><span>IVA (19%):</span> <span>$${fmt(iva)} COP</span></div>
-      <div class="total-row final"><span>TOTAL:</span> <span>$${fmt(sub + iva)} COP</span></div>
+      <div class="total-row final"><span>TOTAL:</span> <span>$${fmt(Math.round(sub + iva))} COP</span></div>
     </div>
     ${orden.notasEntrega ? `<div style="margin-top: 32px; padding: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
       <h3 style="font-size: 10px; text-transform: uppercase; color: #64748b; margin-bottom: 8px; font-weight: 700;">Notas y Garantía</h3>

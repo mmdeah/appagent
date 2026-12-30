@@ -5,7 +5,7 @@ import { getQuoteSlot, calcQuoteTotals } from '../quoteUtils';
 import { desgasteTxtCap } from '../desgaste';
 import { TEXTO_ORDEN, agruparPorSistema, muestraOrdenSugerido } from '../ordenSistemas';
 
-const fmt = (n) => '$' + (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
+const fmt = (n) => '$' + (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 // order.fotos mezcla strings antiguos (sin descripción) y objetos { src, descripcion } nuevos.
 const fotoSrc = (f) => (typeof f === 'string' ? f : f?.src);
@@ -404,7 +404,7 @@ export default function ClientView() {
                         <div style={{ fontSize: 14, fontWeight: 600, color: '#eef0f7', lineHeight: 1.4 }}>{it.descripcion || '—'}</div>
                         <div style={{ fontSize: 12, color: '#6b7488', marginTop: 3 }}>{it.cantidad} × {fmt(it.precio)}</div>
                       </div>
-                      <div style={{ flexShrink: 0, fontSize: 14, fontWeight: 700, color: '#f4f6fb' }}>{fmt(valor(it))}</div>
+                      <div style={{ flexShrink: 0, fontSize: 14, fontWeight: 700, color: '#f4f6fb' }}>{fmt(Math.round(valor(it)))}</div>
                     </div>
                   );
                   if (!muestraOrdenSugerido(order, quote.items)) return quote.items.map((it, i) => linea(it, i));
@@ -418,7 +418,7 @@ export default function ClientView() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingBottom: 6, borderBottom: '1px solid rgba(255,255,255,.12)' }}>
                           {g.posicion && <span style={{ flexShrink: 0, width: 26, height: 26, borderRadius: '50%', background: '#6d70f2', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800 }}>{g.posicion}</span>}
                           <span style={{ fontSize: 14.5, fontWeight: 800, color: '#f4f6fb', flex: 1, minWidth: 0 }}>{g.sistema}</span>
-                          <span style={{ fontSize: 14, fontWeight: 800, color: '#9a9dfc' }}>{fmt(g.entradas.reduce((acc, { it }) => acc + valor(it), 0))}</span>
+                          <span style={{ fontSize: 14, fontWeight: 800, color: '#9a9dfc' }}>{fmt(Math.round(g.entradas.reduce((acc, { it }) => acc + valor(it), 0)))}</span>
                         </div>
                         {g.entradas.map(({ it, idx }) => linea(it, idx))}
                       </div>

@@ -2,10 +2,11 @@ import React, { useState, useRef, useEffect } from 'react';
 import { API_URL, BACKEND_URL, fetchOrdersResumen } from '../api';
 import { Printer, CheckCircle, X, Plus, Trash2, Camera, Edit2, Save, FileText, Upload, Download, Search, MoveRight, ArrowUp, ArrowDown } from 'lucide-react';
 import { getQuoteSlot } from '../quoteUtils';
+import PrecioInput from '../PrecioInput';
 import { SIN_CATEGORIA, TEXTO_ORDEN, agruparPorSistema } from '../ordenSistemas';
 import { DESGASTE_OPCIONES, esFrenoDesgastable, desgasteLista, desgasteTxt, desgasteTxtCap, faltaCausaDesgaste } from '../desgaste';
 
-const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
+const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 // Colores fijos por concepto en la tabla del Reporte Técnico: la lista es larga
 // y al bajar se pierde el encabezado, así que cada casilla de precio lleva su
@@ -701,7 +702,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
             <td style="text-align:center">${it.cantidad}</td>
             <td class="col-price">$${fmt(precioEfectivo(it))} COP</td>
             <td class="col-iva">${lineIva > 0 ? '$' + fmt(lineIva) + ' COP' : '—'}</td>
-            <td class="col-total">$${fmt(lineTotal + lineIva)} COP</td>
+            <td class="col-total">$${fmt(Math.round(lineTotal + lineIva))} COP</td>
           </tr>`;
       }).join('');
     } else if (groupMode === 'prioridad') {
@@ -729,10 +730,10 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
               <td style="text-align:center">${it.cantidad}</td>
               <td class="col-price">$${fmt(precioEfectivo(it))} COP</td>
               <td class="col-iva">${lineIva > 0 ? '$' + fmt(lineIva) + ' COP' : '—'}</td>
-              <td class="col-total">$${fmt(lineTotal + lineIva)} COP</td>
+              <td class="col-total">$${fmt(Math.round(lineTotal + lineIva))} COP</td>
             </tr>`;
         });
-        rows += `<tr style="background:${p.headerBg}"><td colspan="6" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${p.label}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(groupTotal)} COP</td></tr>`;
+        rows += `<tr style="background:${p.headerBg}"><td colspan="6" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${p.label}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(Math.round(groupTotal))} COP</td></tr>`;
       });
     } else if (groupMode === 'sistema') {
       // Cotización: agrupada por sistema, en el orden de reparación sugerido
@@ -754,10 +755,10 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
               <td style="text-align:center">${it.cantidad}</td>
               <td class="col-price">$${fmt(precioEfectivo(it))} COP</td>
               <td class="col-iva">${lineIva > 0 ? '$' + fmt(lineIva) + ' COP' : '—'}</td>
-              <td class="col-total">$${fmt(lineTotal + lineIva)} COP</td>
+              <td class="col-total">$${fmt(Math.round(lineTotal + lineIva))} COP</td>
             </tr>`;
         });
-        rows += `<tr style="background:${p.headerBg}"><td colspan="5" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${escHtml(g.sistema)}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(groupTotal)} COP</td></tr>`;
+        rows += `<tr style="background:${p.headerBg}"><td colspan="5" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${escHtml(g.sistema)}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(Math.round(groupTotal))} COP</td></tr>`;
       });
     } else {
       // Cotización: agrupada por categoría (Frenos, Suspensión, etc.)
@@ -786,10 +787,10 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
               <td style="text-align:center">${it.cantidad}</td>
               <td class="col-price">$${fmt(precioEfectivo(it))} COP</td>
               <td class="col-iva">${lineIva > 0 ? '$' + fmt(lineIva) + ' COP' : '—'}</td>
-              <td class="col-total">$${fmt(lineTotal + lineIva)} COP</td>
+              <td class="col-total">$${fmt(Math.round(lineTotal + lineIva))} COP</td>
             </tr>`;
         });
-        rows += `<tr style="background:${p.headerBg}"><td colspan="6" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${catName}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(groupTotal)} COP</td></tr>`;
+        rows += `<tr style="background:${p.headerBg}"><td colspan="6" style="text-align:right;font-weight:700;font-size:0.85rem;color:${p.color};padding:5px 10px">Subtotal ${catName}:</td><td class="col-total" style="font-weight:800;color:${p.color}">$${fmt(Math.round(groupTotal))} COP</td></tr>`;
       });
     }
     printWindow(`${mainTitle} ${order.placa}`, `
@@ -1130,7 +1131,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
       sub += lt;
       if (it.aplicaIva) iva += lt * 0.19;
     });
-    return { sub, iva, total: sub + iva };
+    return { sub, iva, total: Math.round(sub + iva) };
   };
   const totals = calcTotals();
   const categoriasDisponibles = [...new Set([
@@ -1901,8 +1902,8 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                           <span className={fleetMode ? undefined : 'show-on-print'}>{it.cantidad}</span>
                         </td>
                         <td data-label="Vr. unitario:" style={{ textAlign: 'center' }}>
-                          {!fleetMode && <input className="hide-on-print price-input" type="text" placeholder="0" value={it.precio ? fmt(it.precio) : ''}
-                            onChange={e => { const q=[...quoteItems]; q[idx].precio=parseFloat(e.target.value.replace(/\D/g, ''))||0; setQuoteItems(q); }}
+                          {!fleetMode && <PrecioInput className="hide-on-print price-input" placeholder="0" value={it.precio}
+                            onChange={v => { const q=[...quoteItems]; q[idx].precio=v; setQuoteItems(q); }}
                             style={{ width: 112, textAlign: 'right', fontSize: '0.9rem', padding: '0.2rem' }} />}
                           {!fleetMode && insumosExtraPorItem > 0 && (Number(it.precio) || 0) > 0 && (
                             <div className="hide-on-print" style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>+${fmt(insumosExtraPorItem)} insumos</div>
@@ -1919,7 +1920,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                               : (it.aplicaIva ? 'Sí' : 'No')}
                           </span>
                         </td>
-                        <td data-label="Total:" style={{ textAlign: 'right', fontWeight: 700 }} className="price">${fmt(total)}</td>
+                        <td data-label="Total:" style={{ textAlign: 'right', fontWeight: 700 }} className="price">${fmt(Math.round(total))}</td>
                         <td className={fleetMode ? undefined : 'hide-on-print'} style={{ textAlign: 'center' }}>
                           {fleetMode ? (
                             <div style={{ display: 'flex', gap: '0.3rem', justifyContent: 'center' }}>
@@ -1985,7 +1986,7 @@ export default function OrderDetailsModal({ order, onClose, fleetMode = false, i
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                             <span style={{ fontWeight: 800 }}>{g.posicion ? `${g.posicion}. ` : ''}{g.sistema}</span>
                             <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                              ${fmt(g.entradas.reduce((acc, { it }) => acc + precioEfectivo(it) * it.cantidad * (it.aplicaIva ? 1.19 : 1), 0))}
+                              ${fmt(Math.round(g.entradas.reduce((acc, { it }) => acc + precioEfectivo(it) * it.cantidad * (it.aplicaIva ? 1.19 : 1), 0)))}
                             </span>
                             <span style={{ marginLeft: 'auto', display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
                               <button type="button" className="btn-secondary" style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem' }}

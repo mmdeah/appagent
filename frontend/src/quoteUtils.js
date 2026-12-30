@@ -21,7 +21,8 @@ export const calcQuoteTotals = (items) => {
     sub += lt;
     if (it.aplicaIva) iva += lt * 0.19;
   });
-  return { sub, iva, total: sub + iva };
+  // El total va en pesos cerrados: 277.310,92 + IVA = 330.000
+  return { sub, iva, total: Math.round(sub + iva) };
 };
 
 // Total/IVA de la orden: SIEMPRE a partir de la cotización real (slot 1)

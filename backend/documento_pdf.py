@@ -36,7 +36,9 @@ def p(texto, estilo=BASE):
 
 
 def pesos(valor):
-    return "$" + f"{round(float(valor or 0)):,}".replace(",", ".")
+    n = round(float(valor or 0), 2)
+    t = f"{n:,.0f}" if n == int(n) else f"{n:,.2f}"
+    return "$" + t.translate(str.maketrans(",.", ".,"))
 
 
 def tabla(filas, anchos, extra=None, encabezado=True):

@@ -6,7 +6,7 @@ import { API_URL } from '../api';
 // llega a la orden hasta que se aprueba aquí; al aprobar se aplica el cambio al
 // vehículo y a la cotización y queda guardada la versión aprobada.
 
-const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
+const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const money = (n) => `$${fmt(Math.abs(n))}`;
 const CAMPOS = { placa: 'Placa', marca: 'Marca', modelo: 'Modelo', anio: 'Año', kilometraje: 'Kilometraje' };
 

@@ -12,7 +12,8 @@ import { imprimirCotizacionPdf } from '../quotePdf';
 // además, un historial de cambios aprobados con totales por corte (del 20 de un
 // mes al 20 del siguiente).
 
-const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0 });
+import PrecioInput from '../PrecioInput';
+const fmt = (n) => (parseFloat(n) || 0).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const money = (n) => `$${fmt(Math.abs(n))}`;
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const CAMPOS_VEH = [['placa', 'Placa'], ['marca', 'Marca'], ['modelo', 'Modelo'], ['anio', 'Año'], ['kilometraje', 'Kilometraje']];
@@ -83,8 +84,8 @@ function OrdenAsesor({ orden, user, onBack, onRefrescar }) {
     return !o || o.descripcion !== it.descripcion || Number(o.cantidad) !== Number(it.cantidad) || Number(o.precio) !== Number(it.precio) || !!o.aplicaIva !== !!it.aplicaIva;
   };
   const hayCambios = CAMPOS_VEH.some(([k]) => cambioVeh(k)) || items.some(itemCambiado);
-  const totalActual = itemsInicial.reduce((s, it) => s + valorLinea(it), 0);
-  const totalPropuesto = items.filter(it => it.idx !== null || (it.descripcion || '').trim()).reduce((s, it) => s + valorLinea(it), 0);
+  const totalActual = Math.round(itemsInicial.reduce((s, it) => s + valorLinea(it), 0));
+  const totalPropuesto = Math.round(items.filter(it => it.idx !== null || (it.descripcion || '').trim()).reduce((s, it) => s + valorLinea(it), 0));
 
   const setItem = (i, campo, valor) => setItems(prev => prev.map((it, j) => (j === i ? { ...it, [campo]: valor } : it)));
 
@@ -174,8 +175,8 @@ function OrdenAsesor({ orden, user, onBack, onRefrescar }) {
                 {cambiado && <div style={{ fontSize: '0.68rem', color: '#d97706', fontWeight: 700, marginTop: 2 }}>{it.idx === null ? 'ítem nuevo' : 'modificado'}</div>}
               </div>
               <input type="number" min="0" step="any" value={it.cantidad} title="Cantidad" onChange={e => setItem(i, 'cantidad', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%', borderColor: cambiado ? '#f59e0b' : undefined }} />
-              <input type="text" inputMode="numeric" value={it.precio ? fmt(it.precio) : ''} placeholder="$ precio" title="Precio unitario"
-                onChange={e => setItem(i, 'precio', Number(e.target.value.replace(/\D/g, '')) || 0)} style={{ width: '100%', textAlign: 'right', borderColor: cambiado ? '#f59e0b' : undefined }} />
+              <PrecioInput value={it.precio} placeholder="$ precio" title="Precio unitario"
+                onChange={v => setItem(i, 'precio', v)} style={{ width: '100%', textAlign: 'right', borderColor: cambiado ? '#f59e0b' : undefined }} />
               <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                 <input type="checkbox" checked={!!it.aplicaIva} onChange={e => setItem(i, 'aplicaIva', e.target.checked)} /> IVA
               </label>
